@@ -1,9 +1,9 @@
 {
   "name": "w-data-collector",
-  "version": "1.0.97",
+  "version": "1.0.98",
   "main": "dist/w-data-collector.umd.js",
   "dependencies": {
-    "wsemi": "^1.9.95"
+    "wsemi": "^1.9.103"
   },
   "devDependencies": {
     "w-package-tools": "^1.1.34"
