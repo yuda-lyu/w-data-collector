@@ -1,12 +1,13 @@
 {
   "name": "w-data-collector",
-  "version": "1.0.100",
+  "version": "1.0.101",
+  "description": "依資料表定義產生收集物件與測試資料之工具",
   "main": "dist/w-data-collector.umd.js",
   "dependencies": {
-    "wsemi": "^1.9.106"
+    "wsemi": "^1.9.107"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.36"
+    "w-package-tools": "^1.1.37"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
@@ -20,7 +21,12 @@
     "package",
     "tool",
     "data",
-    "collector"
+    "collector",
+    "schema",
+    "testdata",
+    "ORM",
+    "資料表定義",
+    "測試資料"
   ],
   "author": "yuda-lyu(semisphere)",
   "license": "MIT"
