@@ -1,0 +1,165 @@
+import assert from 'assert'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
+import build from '../src/build.mjs'
+
+
+//規格對應(排程第999項 dc999, P6: build之params未檢即解構):
+//  B1. params須為一般物件, 未給或非一般物件即拋Error invalid params: must be a readable object(不是原生TypeError, 訊息不含輸入值), 先於opt之讀取
+//  B2. 一般物件(含無原型物件、凍結物件)照常; keyTable與settings之既有訊息不變
+//  B3. opt.useCreateStorage以getOptReader讀: 非布林視為false; opt非一般物件視為未給
+
+let okSave = { n: 1, nInserted: 1, nModified: 0, ok: 1 }
+let settings = { id: { name: '主鍵', type: 'STRING' } }
+
+class Def {
+    constructor() {
+        this.keyTable = 'tests'
+        this.settings = settings
+    }
+}
+
+let revoked = () => {
+    let p = Proxy.revocable({}, {})
+    p.revoke()
+    return p.proxy
+}
+
+//genWo, 記錄呼叫順序之替身ORM
+function genWo() {
+    let calls = []
+    let wo = {
+        tests: {
+            createStorage: async () => {
+                calls.push('createStorage')
+            },
+            save: async (rs) => {
+                calls.push('save')
+                return rs.map(() => okSave)
+            },
+        },
+    }
+    return { wo, calls }
+}
+
+
+describe(`build guard`, function() {
+
+    describe(`B1 params`, function() {
+
+        let bads = [
+            ['未給', undefined],
+            ['null', null],
+            ['數字', 5],
+            ['字串', 'x'],
+            ['布林', true],
+            ['陣列', []],
+            ['函數', () => {}],
+            ['Date', new Date()],
+            ['Map', new Map()],
+            ['類別實例', new Def()],
+            ['已撤銷之Proxy', revoked()],
+        ]
+
+        for (let [title, params] of bads) {
+            it(`U10 params為${title}時拋invalid params: must be a readable object`, function() {
+                //P6: 原為TypeError(Cannot destructure property)
+                assert.throws(() => build(params), (err) => {
+                    assert.ok(err instanceof Error)
+                    assert.ok(!(err instanceof TypeError), 'must not be a native TypeError')
+                    assert.strict.equal(err.message, 'invalid params: must be a readable object')
+                    return true
+                })
+            })
+        }
+
+        it(`U11 params無效時先於opt之讀取(opt之無效不影響訊息, 且opt.debug之警告不輸出)`, function() {
+            //B1: 先檢查params
+            getOptReader.resetWarned()
+            let msgs = []
+            assert.throws(() => build(undefined, { useCreateStorage: 'x', debug: true, funLog: (msg) => msgs.push(msg) }), (err) => {
+                assert.strict.equal(err.message, 'invalid params: must be a readable object')
+                return true
+            })
+            assert.strict.deepStrictEqual(msgs, [])
+        })
+
+    })
+
+    describe(`B2 一般物件與既有訊息(釘住現行正確行為)`, function() {
+
+        it(`U20 無原型物件與凍結物件照常產生`, function() {
+            //B2: 一般物件含原型為null者
+            let p1 = Object.create(null)
+            p1.keyTable = 'tests'
+            p1.settings = settings
+            let r1 = build(p1)
+            assert.strict.deepStrictEqual(r1.keys, ['id'])
+            assert.strict.deepStrictEqual(r1.kpHead, { id: '主鍵' })
+            assert.strict.equal(r1.tableNameCht, 'tests')
+            let r2 = build(Object.freeze({ keyTable: 'tests', settings, extra: 1 }))
+            assert.strict.equal(r2.extra, 1)
+            assert.strict.equal(r2.tableNameEng, 'tests')
+        })
+
+        it(`U21 keyTable與settings無效時之訊息不變`, function() {
+            //B2: 既有訊息
+            assert.throws(() => build({}), (err) => {
+                assert.strict.equal(err.message, 'invalid keyTable[undefined]')
+                return true
+            })
+            assert.throws(() => build({ keyTable: 'tests' }), (err) => {
+                assert.strict.equal(err.message, 'invalid settings')
+                return true
+            })
+        })
+
+    })
+
+    describe(`B3 opt`, function() {
+
+        for (let v of ['true', 1, {}, null, undefined]) {
+            it(`U30 opt.useCreateStorage為${JSON.stringify(v) ?? 'undefined'}時視為false, 不呼叫createStorage`, async function() {
+                //B3: 非預期之輸入取預設(K3)
+                let d = build({ keyTable: 'tests', settings, funTest: () => [{ id: 't1' }] }, { useCreateStorage: v })
+                let { wo, calls } = genWo()
+                await d.funTestAndSave(wo)
+                assert.strict.deepStrictEqual(calls, ['save'])
+            })
+        }
+
+        for (let opt of [undefined, null, [], 'x', () => {}]) {
+            it(`U31 opt為${typeof opt === 'function' ? 'function' : JSON.stringify(opt) ?? 'undefined'}時視為未給, 不呼叫createStorage`, async function() {
+                //B3: opt非一般物件時各鍵視為未給
+                let d = build({ keyTable: 'tests', settings, funTest: () => [{ id: 't1' }] }, opt)
+                let { wo, calls } = genWo()
+                await d.funTestAndSave(wo)
+                assert.strict.deepStrictEqual(calls, ['save'])
+            })
+        }
+
+        it(`U32 opt.useCreateStorage為true時先createStorage再save`, async function() {
+            //B3: 有效值照用
+            let d = build({ keyTable: 'tests', settings, funTest: () => [{ id: 't1' }] }, { useCreateStorage: true })
+            let { wo, calls } = genWo()
+            await d.funTestAndSave(wo)
+            assert.strict.deepStrictEqual(calls, ['createStorage', 'save'])
+        })
+
+        it(`U33 opt.debug為true時無效之useCreateStorage經funLog警告並取預設`, function() {
+            //B3: 以getOptReader讀(debug警告出口)
+            getOptReader.resetWarned()
+            let msgs = []
+            let infos = []
+            let funLog = (msg, info) => {
+                msgs.push(msg)
+                infos.push([info.fn, info.reason, info.key])
+            }
+            let r = build({ keyTable: 'tests', settings }, { useCreateStorage: 'x', debug: true, funLog })
+            assert.strict.deepStrictEqual(r.keys, ['id'])
+            assert.strict.deepStrictEqual(msgs, ['[w-data-collector build] invalid opt.useCreateStorage: must be a boolean, using default false'])
+            assert.strict.deepStrictEqual(infos, [['w-data-collector build', 'invalid', 'useCreateStorage']])
+        })
+
+    })
+
+})

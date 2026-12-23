@@ -23,7 +23,8 @@ An collector for data.
 
 | 名稱 | 參數 | 說明 |
 | --- | --- | --- |
-| WDataCollector.genIndex | fdSrc, fdIndex, [opt], [opt.fpBuild], [opt.fnIndex] | 由各資料表定義*.mjs檔產生資料表收集物件ds |
+| WDataCollector.build | params, params.keyTable, params.settings, [params.tableNameCht], [params.tableNameEng], [params.parser], [params.funNew], [params.funTest], [params.ext], [opt], [opt.useCreateStorage] | 由資料表定義物件產生資料表收集物件之單一資料表項目 |
+| WDataCollector.genIndex | fdSrc, fdIndex, [opt], [opt.fpBuild], [opt.fnIndex], [opt.useCreateStorage] | 由各資料表定義*.mjs檔產生資料表收集物件ds |
 | WDataCollector.genTestdata | ds, wo, [opt], [opt.useGenModels], [opt.genModelsByTabs], [opt.fdModels] | 由資料表收集物件ds與資料表控制物件wo產生測試資料，並儲存至資料庫 |
 | WDataCollector.getItemsFail | rs, data | 由ORM逐筆函數(save、del)之回傳結果取出失敗者 |
 
@@ -101,6 +102,16 @@ await WDataCollector.genTestdata(ds, wo)
 console.log(saved)
 // => [ { id: 'u1', name: 'Alice' } ]
 ```
+
+## Breaking changes
+以下自晚於 1.0.112 之版本起(升級前請確認既有呼叫):
+
+- `genIndex`:僅列舉 `fdSrc` 第 1 層、副檔名為 `.mjs` 或 `.js`(大小寫須相符)之一般檔;子資料夾與其他檔(`README.md`、`*.json` 等)不再列入產出之 `index.mjs`(舊版會把它們寫成 `import` 而使 `index.mjs` 無法載入,仍輸出 `genIndex done`)。`fdSrc` 與 `fdIndex` 為同一資料夾時,前次之產出檔不再被匯入自身。
+- `genIndex`:檔名去副檔名後即為資料表名稱(`ds` 之鍵與 `import` 繫結名),須為合法識別字、不為保留字(含 `build`、`cs`、`ds`)且不重複;否則拋錯且不寫檔,不自動改名。錯誤之 `code` 為 `INVALID_TABLE_NAME`,`names` 為不合法之檔名陣列。例:`user-info.mjs`、`a.b.mjs`、`1x.mjs`、`class.mjs`、`a.mjs` 與 `a.js` 並存、`a.js.mjs`(舊版取代所有 `.js` 字樣而得 `a`,現得 `a.js` 而拋錯)。
+- `genIndex`:`fdSrc`、`fdIndex` 須為非空且非純空白之字串,否則拋 `invalid fdSrc: ...` 或 `invalid fdIndex: ...`(舊版 `fdIndex` 為空字串時會寫到工作路徑下);`fdIndex` 須為已存在之資料夾。產出檔改為原子寫入,寫入失敗拋 `failed to write index file`(`cause` 為原因),成功後才輸出 `genIndex done`。含引號、反斜線、換行等特殊字元之 `opt.fpBuild` 與檔名,於產出檔內改為正確跳脫之字串。一般輸入之產出檔內容與舊版逐字元相同。
+- `genIndex`:`opt.fnIndex` 給了而無效(非字串、空字串、純空白字串、含 NUL 字元)時拋 `invalid opt.fnIndex: ...`,不再退回 `index.mjs`(可能覆寫另一個檔);`opt` 給了而非一般物件亦拋錯。未給仍預設為 `index.mjs`。
+- `genTestdata`:`opt.fdModels` 給了而無效(非字串、空字串、純空白字串、含 NUL 字元)時 reject `invalid opt.fdModels: ...`,不再靜默寫入 `./models`,且與 `opt.useGenModels` 之值無關;未給仍預設為工作路徑下之 `models`。`opt` 給了而非一般物件(陣列、函數等)亦 reject。
+- `build`(`w-data-collector/src/build.mjs`):`params` 非一般物件(`undefined`、`null`、陣列、字串等)時拋 `invalid params: must be a readable object`,不再是原生 `TypeError`。
 
 ## Documentation
 To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-data-collector/global.html).
