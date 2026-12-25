@@ -5,7 +5,7 @@ import build from '../src/build.mjs'
 
 //規格對應(排程第999項 dc999, P6: build之params未檢即解構):
 //  B1. params須為一般物件, 未給或非一般物件即拋Error invalid params: must be a readable object(不是原生TypeError, 訊息不含輸入值), 先於opt之讀取
-//  B2. 一般物件(含無原型物件、凍結物件)照常; keyTable與settings之既有訊息不變
+//  B2. 一般物件(含無原型物件、凍結物件)照常; keyTable與settings無效時拋固定訊息(V19), 不含傳入值(V20)
 //  B3. opt.useCreateStorage以getOptReader讀: 非布林視為false; opt非一般物件視為未給
 
 let okSave = { n: 1, nInserted: 1, nModified: 0, ok: 1 }
@@ -85,7 +85,7 @@ describe(`build guard`, function() {
 
     })
 
-    describe(`B2 一般物件與既有訊息(釘住現行正確行為)`, function() {
+    describe(`B2 一般物件與keyTable、settings之訊息`, function() {
 
         it(`U20 無原型物件與凍結物件照常產生`, function() {
             //B2: 一般物件含原型為null者
@@ -101,16 +101,65 @@ describe(`build guard`, function() {
             assert.strict.equal(r2.tableNameEng, 'tests')
         })
 
-        it(`U21 keyTable與settings無效時之訊息不變`, function() {
-            //B2: 既有訊息
+        it(`U21 keyTable與settings未給時拋固定訊息`, function() {
+            //B2: V19格式
             assert.throws(() => build({}), (err) => {
-                assert.strict.equal(err.message, 'invalid keyTable[undefined]')
+                assert.strict.equal(err.message, 'invalid params.keyTable: must be a non-empty string')
                 return true
             })
             assert.throws(() => build({ keyTable: 'tests' }), (err) => {
-                assert.strict.equal(err.message, 'invalid settings')
+                assert.strict.equal(err.message, 'invalid params.settings: must be a non-empty object')
                 return true
             })
+        })
+
+        for (let v of [undefined, null, '', {}, 5, ['x']]) {
+            it(`U22 keyTable為${JSON.stringify(v) ?? 'undefined'}時拋固定訊息, 不含傳入值`, function() {
+                //B2: V19、V20
+                assert.throws(() => build({ keyTable: v, settings }), (err) => {
+                    assert.strict.equal(err.message, 'invalid params.keyTable: must be a non-empty string')
+                    return true
+                })
+            })
+        }
+
+        for (let v of [undefined, null, {}, [], 'x', 5]) {
+            it(`U23 settings為${JSON.stringify(v) ?? 'undefined'}時拋固定訊息, 不含傳入值與資料表名`, function() {
+                //B2: V19、V20
+                assert.throws(() => build({ keyTable: 'tests', settings: v }), (err) => {
+                    assert.strict.equal(err.message, 'invalid params.settings: must be a non-empty object')
+                    return true
+                })
+            })
+        }
+
+        it(`U24 欄名含點(PM2.5)時kpHead與kpType皆含該欄, 不誤取巢狀路徑之值`, function() {
+            //R-10: 欄名以陣列路徑取值, 不當成路徑字串解析
+            let ss = {
+                'id': { name: '主鍵', type: 'STRING' },
+                'PM2.5': { name: '細懸浮微粒', type: 'DOUBLE' },
+                'a': { name: 'A欄', type: 'STRING', b: { name: '巢狀', type: 'X' } },
+                'a.b': { type: 'INTEGER' },
+            }
+            let r = build({ keyTable: 'tests', settings: ss })
+            assert.strict.deepStrictEqual(r.keys, ['id', 'PM2.5', 'a', 'a.b'])
+            assert.strict.deepStrictEqual(r.kpHead, { 'id': '主鍵', 'PM2.5': '細懸浮微粒', 'a': 'A欄' })
+            assert.strict.deepStrictEqual(r.kpType, { 'id': 'STRING', 'PM2.5': 'DOUBLE', 'a': 'STRING', 'a.b': 'INTEGER' })
+        })
+
+        it(`U25 欄位未給name或type、或其值不是非空字串時, kpHead或kpType不含該欄, 不補其他值`, function() {
+            //R-10: 取不到者不列入
+            let ss = {
+                id: { name: '主鍵', type: 'STRING' },
+                a: { name: 'A欄' },
+                b: { type: 'DOUBLE' },
+                c: { name: '', type: '' },
+                d: { name: 5, type: null },
+            }
+            let r = build({ keyTable: 'tests', settings: ss })
+            assert.strict.deepStrictEqual(r.keys, ['id', 'a', 'b', 'c', 'd'])
+            assert.strict.deepStrictEqual(r.kpHead, { id: '主鍵', a: 'A欄' })
+            assert.strict.deepStrictEqual(r.kpType, { id: 'STRING', b: 'DOUBLE' })
         })
 
     })

@@ -26,7 +26,7 @@ An collector for data.
 | WDataCollector.build | params, params.keyTable, params.settings, [params.tableNameCht], [params.tableNameEng], [params.parser], [params.funNew], [params.funTest], [params.ext], [opt], [opt.useCreateStorage] | 由資料表定義物件產生資料表收集物件之單一資料表項目 |
 | WDataCollector.genIndex | fdSrc, fdIndex, [opt], [opt.fpBuild], [opt.fnIndex], [opt.useCreateStorage] | 由各資料表定義*.mjs檔產生資料表收集物件ds |
 | WDataCollector.genTestdata | ds, wo, [opt], [opt.useGenModels], [opt.genModelsByTabs], [opt.fdModels] | 由資料表收集物件ds與資料表控制物件wo產生測試資料，並儲存至資料庫 |
-| WDataCollector.getItemsFail | rs, data | 由ORM逐筆函數(save、del)之回傳結果取出失敗者 |
+| WDataCollector.getItemsFail | rs, data | 由ORM逐筆函數(save、del)之回傳結果取出失敗者(沒有確認成功者) |
 
 <!-- wpt:api:end -->
 
@@ -103,8 +103,38 @@ console.log(saved)
 // => [ { id: 'u1', name: 'Alice' } ]
 ```
 
+### 寫入結果與重試
+- 寫入是否成功以 ORM 之逐筆回傳判定:`save` 須回傳與輸入等長之陣列,每筆附 `ok: 1`;缺漏或形狀不對者無法確認已寫入,`funTestAndSave` 與 `genTestdata` 即 reject 並列出未確認之筆。
+- `genTestdata` 依 `ds` 之鍵序逐表寫入,任一表失敗即停止:先前之資料表已寫入而不回滾,其後之資料表不寫入。
+- 失敗後之重試:`funTest` 每次產生相同主鍵者可直接重試(依主鍵覆寫);每次產生新主鍵者重試會多出資料列,須先清空已寫入之資料表。`save` 整批 reject 或回傳缺漏時,可能已有部分或全部寫入,須重新讀取才能確認。
+- 失敗訊息內之憑證以 `***` 取代,但不保證遮蔽全部:ORM 之 `err` 為多層 JSON 文字(JSON 內又含經跳脫之 JSON)時,內層之密碼可能未完全遮蔽。
+- 不處理同時執行:兩個 `genTestdata` 同時對同一資料庫執行時不互斥,由使用端避免。
+
 ## Breaking changes
-以下自晚於 1.0.112 之版本起(升級前請確認既有呼叫):
+以下自晚於 1.0.113 之版本起(升級前請確認既有呼叫):
+
+| 項目 | Before | Now | What to do |
+| --- | --- | --- | --- |
+| `getItemsFail`:判定 | 只有 `ok` 為 0 者算失敗;回傳不是陣列時得 `[]` | 輸入之每一筆須在同位置有 `ok` 為 1(數字)之物件才算成功,其餘皆列為失敗;回傳不是陣列時每筆輸入皆列出 | 第 2 參數傳入呼叫 ORM 時之同一份 `data`;自製 ORM 須回傳與輸入等長之陣列,每筆附 `ok: 1` |
+| `getItemsFail`:筆數 | 不看輸入之筆數 | 輸入為陣列(以 `Array.isArray` 判定)時一律以長度計筆數,空元素亦計:輸入 `[{}]` 而 ORM 回傳 `[]` 時該筆列為失敗 | 不要把空物件放進要寫入之陣列 |
+| `getItemsFail`:`err` | ORM 所附之 `err` 原樣帶出(可能為 `Error` 物件) | 恆為字串:ORM 所附者為非空字串時照用;否則 `ok` 為 0 者為 `''`,其他失敗為固定文字 | 讀取 `err.message` 者改讀 `err`;自製 ORM 之 `err` 給字串 |
+| `funTestAndSave`:寫入結果 | `save` 之回傳缺漏或形狀不對時仍 resolve | reject `failed to write test data into table[...]: ...` 並列出未確認之筆(至多 10 筆並附總筆數;`id` 與 `err` 各自以 `***` 取代憑證,各至多 1000 字元;無法序列化之 `id` 不列)。應有筆數以呼叫 `save` 前為準,`save` 取空或清空傳入者亦然 | 自製 ORM 須回傳與輸入等長之陣列,每筆附 `ok: 1` |
+| `funTestAndSave`:`funTest` 之回傳 | 任何值皆收;`undefined` 視為沒有測試資料 | 須回傳(或 resolve)陣列或物件,否則 reject | 沒有測試資料者回傳 `[]`,不可省略 `return` |
+| `funTestAndSave`:`funTest` 之錯誤 | 訊息為 `Error: 原訊息`,原錯誤與 `code` 遺失,並輸出至 console | 訊息為 `failed to run funTest of table[...]: 原訊息`,原錯誤置於 `cause`,非空字串之 `code` 一併帶出(三者皆已遮罩憑證),不輸出至 console;原訊息為空時依序改用 `code`、`name`(不為 `Error` 者),皆無時為 `unknown error` | 比對訊息者改字 |
+| `funTestAndSave`:`wo` | 訊息為 `invalid wo`;該資料表沒有 `save` 時為原生 `TypeError`,且 `funTest` 已執行;沒有該資料表時把整個 `wo` 輸出至 console | 於執行 `funTest` 之前檢查,訊息固定(`invalid wo: must be a non-empty object`、`invalid wo[...].save: must be a function`、`invalid wo[...].createStorage: must be a function`),不輸出任何內容 | 比對訊息者改字 |
+| `genTestdata` | 不等待非同步之 `opt.genModelsByTabs`,其失敗時仍 resolve;`ds` 無效時靜默成功 | 等待其完成後才寫入資料,失敗即外拋;`ds` 不是物件時 reject `invalid ds: must be an object` | `ds` 傳 `index.mjs` 之預設匯出(`import ds from`);`import * as ds` 所得之命名空間物件不收 |
+| `build` 之訊息 | `invalid keyTable[...]`(含傳入值)、`invalid settings` | `invalid params.keyTable: must be a non-empty string`、`invalid params.settings: must be a non-empty object` | 比對訊息者改字 |
+| `genIndex`:產出檔內之控制字元 | `\u0000` 形;U+007F～U+009F、U+200E、U+200F、U+202A～U+202E、U+2066～U+2069 原樣寫入 | `\x00` 形;左列各字元亦跳脫 | 無;重新產生後內容等值,不含這些字元者逐字元相同 |
+| `genIndex`:`opt.fnIndex` | 可含路徑(如 `../index.mjs`),會寫到 `fdIndex` 之外 | 須為單一檔名,否則拋 `invalid opt.fnIndex: ...` 且不寫檔;Windows 不允許之檔名(尾端為點或空白、含禁用字元、保留裝置名如 `nul`)於各平台皆不收 | 要寫到其他資料夾者改 `fdIndex` |
+| `genIndex`:寫檔失敗之錯誤 | 原因置於 `cause` | 不附 `cause`;原因為系統錯誤時其代碼(如 `EPERM`)置於 `code`,其他原因(如產出檔之位置已有同名資料夾)沒有 `code` | 讀取 `cause` 者改讀 `code`,並容許其為 `undefined` |
+| `genIndex`:`fdIndex` 不是既有資料夾 | 讀取資料表定義檔後才拋 `failed to write index file` | 於開始前拋 `invalid fdIndex: must be an existing folder` | 比對訊息者改字 |
+| `genIndex`:路徑含 `%`、`#`、`?` | 原樣寫入匯入路徑,產出檔無法載入,或讀到另一個檔 | 寫為 `%25`、`%23`、`%3F`(ES 模組之匯入路徑依網址規則解析);`opt.fpBuild` 為匯入路徑本身,不另編碼 | 無;重新產生即可,路徑不含這些字元者逐字元相同 |
+| `genIndex`:`fdSrc` 與 `fdIndex` 在不同磁碟或網路分享 | 寫入絕對路徑而產出檔無法載入,仍輸出 `genIndex done` | 拋 `invalid fdSrc: must be on the same drive or share as fdIndex` 且不寫檔 | 兩者放在同一磁碟或網路分享 |
+| `genIndex`:`fdIndex` 或 `fdSrc` 之上層為目錄連結 | 依原寫法計算匯入路徑,兩者所指位置之深度不同時產出檔無法載入 | 以解析目錄連結後之位置計算(同 Node 載入 ES 模組之作法) | 無;重新產生即可,路徑不經目錄連結者逐字元相同 |
+
+另修正:欄名或資料表鍵名含 `.`(如 `PM2.5`)時,`build` 之 `kpHead`、`kpType` 缺該欄,`genTestdata` 靜默略過該表。
+
+以下自晚於 1.0.112 之版本起:
 
 - `genIndex`:僅列舉 `fdSrc` 第 1 層、副檔名為 `.mjs` 或 `.js`(大小寫須相符)之一般檔;子資料夾與其他檔(`README.md`、`*.json` 等)不再列入產出之 `index.mjs`(舊版會把它們寫成 `import` 而使 `index.mjs` 無法載入,仍輸出 `genIndex done`)。`fdSrc` 與 `fdIndex` 為同一資料夾時,前次之產出檔不再被匯入自身。
 - `genIndex`:檔名去副檔名後即為資料表名稱(`ds` 之鍵與 `import` 繫結名),須為合法識別字、不為保留字(含 `build`、`cs`、`ds`)且不重複;否則拋錯且不寫檔,不自動改名。錯誤之 `code` 為 `INVALID_TABLE_NAME`,`names` 為不合法之檔名陣列。例:`user-info.mjs`、`a.b.mjs`、`1x.mjs`、`class.mjs`、`a.mjs` 與 `a.js` 並存、`a.js.mjs`(舊版取代所有 `.js` 字樣而得 `a`,現得 `a.js` 而拋錯)。

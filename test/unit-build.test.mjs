@@ -59,12 +59,14 @@ describe(`build funTestAndSave`, function() {
         assert.strict.deepStrictEqual(saved, [{ id: 't1', name: 'a' }, { id: 't2', name: 'b' }])
     })
 
-    it(`B03 save回傳非陣列時不檢查而resolve原funTest數據`, async function() {
-        //R05: 回傳值非陣列時(未依規格之ORM)不檢查, 以相容舊後端
+    it(`B03 save回傳非陣列時無法確認已寫入而reject`, async function() {
+        //R-07、R-08: 逐筆函數恆回傳與輸入等長之陣列(T2), 不合者不當成成功
         let d = build(genDef(() => [{ id: 't1' }]))
         let { wo } = genWo(() => undefined)
-        let r = await d.funTestAndSave(wo)
-        assert.strict.deepStrictEqual(r, [{ id: 't1' }])
+        await assert.rejects(d.funTestAndSave(wo), (err) => {
+            assert.strict.equal(err.message, 'failed to write test data into table[tests]: [{"k":0,"id":"t1","err":"invalid results: must be an array of the same length as data"}]')
+            return true
+        })
     })
 
     it(`B04 funTest回傳單一物件且save之ok為0時reject, 主鍵取自該物件`, async function() {

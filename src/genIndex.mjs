@@ -1,12 +1,15 @@
-import path from 'path'
 import fs from 'fs'
+import path from 'path'
 import map from 'lodash-es/map.js'
 import join from 'lodash-es/join.js'
-import get from 'lodash-es/get.js'
 import isestr from 'wsemi/src/isestr.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
 import chkPath from 'wsemi/src/chkPath.mjs'
+import chkFsResult from 'wsemi/src/chkFsResult.mjs'
+import cvJsStr from 'wsemi/src/cvJsStr.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
+import fsRealPath from 'wsemi/src/fsRealPath.mjs'
+import fsIsFolder from 'wsemi/src/fsIsFolder.mjs'
 import fsTreeFolder from 'wsemi/src/fsTreeFolder.mjs'
 import fsWriteTextAtomic from 'wsemi/src/fsWriteTextAtomic.mjs'
 
@@ -25,35 +28,9 @@ let ZW = String.fromCharCode(0x200c, 0x200d)
 let RE_IDENT = new RegExp(`^[\\p{ID_Start}$_][\\p{ID_Continue}$${ZW}]*$`, 'u')
 
 
-//RE_LT, JSON.stringify不跳脫之行分隔字元U+2028與U+2029(原樣輸出會使逐行處理之工具誤判換行)
-let RE_LT = new RegExp(`[${String.fromCharCode(0x2028, 0x2029)}]`, 'g')
-
-
-//toLiteral, 字串轉為單引號之JS字串字面值(以JSON.stringify跳脫反斜線, 引號, 換行與控制字元, 孤立代理字元, 再補跳脫U+2028與U+2029, 並改為單引號), 一般字串之結果同直接以單引號包住
-function toLiteral(s) {
-    let c = JSON.stringify(s).slice(1, -1)
-    c = c.replace(/\\.|'/g, (m) => {
-        if (m === '\\"') {
-            return '"'
-        }
-        if (m === '\'') {
-            return '\\\''
-        }
-        return m
-    })
-    c = c.replace(RE_LT, (m) => `\\${'u'}${m.charCodeAt(0).toString(16)}`)
-    return `'${c}'`
-}
-
-
-//canon, 路徑之正規形: 已存在者取實際路徑(同一檔之大小寫別寫, 連結別名皆同值), 不存在者取絕對路徑
+//canon, 路徑之比對形: 取實際位置(同一檔之大小寫別寫, 連結別名皆同值; 尚未存在者解析其既存之上層), 無法取得(fsRealPath回null)時取絕對路徑, 以免兩個無法取得者被視為同一檔
 function canon(fp) {
-    try {
-        return fs.realpathSync.native(fp)
-    }
-    catch (err) {
-        return path.resolve(fp)
-    }
+    return fsRealPath(fp) ?? path.resolve(fp)
 }
 
 
@@ -66,9 +43,38 @@ function chkFd(v, name) {
 }
 
 
+//getRealFds, 取兩資料夾解析目錄連結後之位置, 任一無法取得時兩者皆取絕對路徑(一為實際位置一為原寫法者, 算出之相對路徑會指到別處)
+//用fs.realpathSync, 不用fsRealPath: Node載入ES模組時即以前者取檔案之實際位置, 再由該處解析其內之相對匯入路徑; 後者為原生版, 另會把替代磁碟代號、網路磁碟機與大小寫改為實際者, 而Node載入時不改
+function getRealFds(fd1, fd2) {
+    try {
+        return [fs.realpathSync(fd1), fs.realpathSync(fd2)]
+    }
+    catch (err) {
+        return [path.resolve(fd1), path.resolve(fd2)]
+    }
+}
+
+
+//getSrc, 取由fdIndex至資料表定義檔fp之匯入路徑, 由兩者所在資料夾之實際位置算起(fdIndex或fdSrc為目錄連結時, 依原寫法算出者於載入時指到別處)
+//ES模組之匯入路徑依網址規則解析, 路徑內之%、#、?原樣寫入時會指到別的檔或被當成片段與查詢, 故須編碼; 其他字元(空白、中文等)載入時會自行處理, 照舊原樣
+function getSrc(fdIndex, fp) {
+    let [fdFrom, fdTo] = getRealFds(fdIndex, path.dirname(fp))
+    let src = path.relative(fdFrom, path.join(fdTo, path.basename(fp)))
+
+    //check, 根不同(不同磁碟或網路分享)時path.relative回傳絕對路徑, 無法寫成相對之匯入路徑
+    if (path.isAbsolute(src)) {
+        throw new Error('invalid fdSrc: must be on the same drive or share as fdIndex')
+    }
+
+    src = src.replace(/\\/g, '/')
+    src = src.replace(/[%#?]/g, (c) => encodeURIComponent(c))
+    return `./${src}`
+}
+
+
 function genImports(ms) {
     let rs = map(ms, (v) => {
-        return `import ${v.name} from ${toLiteral(v.src)}`
+        return `import ${v.name} from ${cvJsStr(v.src)}`
     })
     return join(rs, '\n')
 }
@@ -87,14 +93,15 @@ function genNames(ms) {
  *
  * 僅列舉fdSrc下第1層之一般檔，且副檔名須為.mjs或.js(大小寫須相符)，子資料夾與其他檔(README.md、*.json等)不列入，本次之產出檔(以路徑比對)亦不列入。
  * 檔名去副檔名後即為資料表名稱(ds之鍵與import繫結名)，須為合法識別字、不為保留字(含build、cs、ds)且不重複(例如a.mjs與a.js並存)，否則拋錯且不寫檔，不自動改名；錯誤物件之code為'INVALID_TABLE_NAME'，names為不合法之檔名陣列(供定位，訊息不含檔名)。
- * 產出檔以原子寫入(先寫同資料夾之暫存檔再改名取代)，寫入失敗(含fdIndex資料夾不存在)即拋錯，成功後才輸出genIndex done。
- * fdSrc與fdIndex須為非空且非純空白之字串，無效即拋錯(如invalid fdSrc: must be a non-empty string)，先於任何寫入。opt給了而非一般物件(陣列、函數、類別實例等)亦拋錯(invalid opt: must be a readable object)。
+ * 各資料表定義檔之匯入路徑為由fdIndex起之相對路徑，兩者皆以解析目錄連結後之位置計算(同Node載入ES模組之作法)，其內之%、#、?分別寫為%25、%23、%3F(ES模組之匯入路徑依網址規則解析)，其他字元照舊；兩者之根不同(不同磁碟或網路分享)而無相對路徑時，拋錯invalid fdSrc: must be on the same drive or share as fdIndex且不寫檔。
+ * 產出檔以原子寫入(先寫同資料夾之暫存檔再改名取代)，寫入失敗即拋錯failed to write index file，原因為系統錯誤時其代碼(如EPERM)置於錯誤物件之code(產出檔之位置已有同名資料夾等情形沒有code)，成功後才輸出genIndex done。
+ * fdSrc與fdIndex須為非空且非純空白之字串，無效即拋錯(如invalid fdSrc: must be a non-empty string)；fdIndex不是既有資料夾時拋錯invalid fdIndex: must be an existing folder，不自動建立；皆先於讀取資料表定義檔與任何寫入。opt給了而非一般物件(陣列、函數、類別實例等)亦拋錯(invalid opt: must be a readable object)。
  *
  * @param {String} fdSrc 輸入各資料表定義*.mjs檔案所在資料夾
  * @param {String} fdIndex 輸入產生index.mjs檔案需儲存至的資料夾，主要是跟各資料表定義*.mjs檔計算相對路徑供程式碼import用，須為已存在之資料夾
  * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {String} [opt.fpBuild='w-data-collector/src/build.mjs'] 輸入程式碼所需import之再處理資料表定義*.mjs檔的build函數，預設為'w-data-collector/src/build.mjs'
- * @param {String} [opt.fnIndex='index.mjs'] 輸入產生ds所需程式碼index.mjs檔案的名稱，預設為'index.mjs'，實際檔案儲存位置為fdIndex下fnIndex；給了須為非空且非純空白之字串，無效即拋錯，不退回預設
+ * @param {String} [opt.fpBuild='w-data-collector/src/build.mjs'] 輸入程式碼所需import之再處理資料表定義*.mjs檔的build函數，為匯入路徑本身，不另編碼其內之%、#、?，預設為'w-data-collector/src/build.mjs'
+ * @param {String} [opt.fnIndex='index.mjs'] 輸入產生ds所需程式碼index.mjs檔案的名稱，預設為'index.mjs'，實際檔案儲存位置為fdIndex下fnIndex；給了須為單一檔名(不含路徑分隔字元，不為.或..，不含Windows檔名不允許之字元，尾端不為點或空白，非Windows保留名；各平台皆同)，無效即拋錯，不退回預設
  * @param {Boolean} [opt.useCreateStorage=false] 輸入產生之程式碼是否於寫入前呼叫createStorage，儲存至關聯資料庫例如mssql時需要，預設為false
  * @example
  *
@@ -110,14 +117,19 @@ function genIndex(fdSrc, fdIndex, opt = {}) {
     chkFd(fdSrc, 'fdSrc')
     chkFd(fdIndex, 'fdIndex')
 
+    //check, fdIndex須為既有資料夾(含指向資料夾之連結), 先於讀取資料表定義檔與寫檔; 不自動建立, 避免誤寫時建出多餘資料夾
+    if (!fsIsFolder(fdIndex, { followLink: true })) {
+        throw new Error('invalid fdIndex: must be an existing folder')
+    }
+
     //rd
     let rd = getOptReader('w-data-collector genIndex', opt)
 
     //fpBuild
     let fpBuild = rd('fpBuild', 'w-data-collector/src/build.mjs', isestr, 'a non-empty string', '\'w-data-collector/src/build.mjs\'')
 
-    //fnIndex, 決定寫入之檔: 未給用預設, 給了而無效即拋錯(K3例外之鍵), 不退回預設以免覆寫既有之index.mjs
-    let fnIndex = rd.strictPath('fnIndex', 'index.mjs', { nonBlank: true })
+    //fnIndex, 決定寫入之檔: 未給用預設, 給了而無效即拋錯(K3例外之鍵), 不退回預設以免覆寫既有之index.mjs; 須為單一檔名, 否則會寫到fdIndex之外
+    let fnIndex = rd.strictPath('fnIndex', 'index.mjs', { nonBlank: true, segment: true })
 
     //useCreateStorage
     let useCreateStorage = rd('useCreateStorage', false, isbol, 'a boolean', 'false') //儲存至關聯資料庫例如mssql時需要createStorage
@@ -136,13 +148,10 @@ function genIndex(fdSrc, fdIndex, opt = {}) {
         if (v.isFolder || ext === undefined || canon(v.path) === cpIndex) {
             continue
         }
-        let src = path.relative(fdIndex, v.path)
-        src = src.replace(/\\/g, '/')
-        src = `./${src}`
         ms.push({
             file: v.name,
             name: v.name.slice(0, v.name.length - ext.length),
-            src,
+            src: getSrc(fdIndex, v.path),
         })
     }
     // console.log('ms', ms)
@@ -163,7 +172,7 @@ function genIndex(fdSrc, fdIndex, opt = {}) {
     }
 
     let t = `${genImports(ms)}
-import build from ${toLiteral(fpBuild)}
+import build from ${cvJsStr(fpBuild)}
 
 
 let cs = {
@@ -180,11 +189,9 @@ for (let k in cs) {
 export default ds
 `
 
-    //fsWriteTextAtomic, 上層資料夾不存在時不建立(同writeFileSync之行為, 避免fdIndex誤寫時建出多餘資料夾)
+    //fsWriteTextAtomic, 上層資料夾於檢查後才消失時不建立(同writeFileSync之行為)
     let r = fsWriteTextAtomic(fpIndex, t, { createParent: false })
-    if (!isestr(get(r, 'success'))) {
-        throw new Error('failed to write index file', { cause: get(r, 'error') })
-    }
+    chkFsResult(r, 'failed to write index file')
 
     console.log('genIndex done')
 }
