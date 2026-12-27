@@ -55,7 +55,7 @@
 ## R-03 產出檔內由外部輸入而來之字串須跳脫,匯入路徑須能解析回原檔
 
 **規則**
-1. `genIndex` 產出之 `index.mjs` 內,凡由呼叫端或檔案系統而來之字串(各表檔之相對路徑、`opt.fpBuild`)一律經 wsemi `cvJsStr` 轉為單引號字面值再代入樣板(跳脫反斜線、引號、控制字元〔含 U+007F–U+009F〕、U+2028／U+2029、雙向控制字元〔U+200E、U+200F、U+202A～U+202E、U+2066～U+2069〕、孤立代理字元);不自寫第二份跳脫函數;不得 `` `from '${x}'` `` 原樣代入.識別字位置(表名)由 R-02 之合法識別字檢查保證;布林值(`useCreateStorage`)由 `isbol` 保證.一般輸入(無特殊字元)之產出與舊版逐字元相同.
+1. `genIndex` 產出之 `index.mjs` 內,凡由呼叫端或檔案系統而來之字串(各表檔之相對路徑、`opt.fpBuild`)一律經 wsemi `cvJsStr` 轉為單引號字面值再代入樣板(跳脫反斜線、引號、控制字元〔含 U+007F–U+009F〕、U+2028／U+2029、雙向控制字元〔U+061C、U+200E、U+200F、U+202A～U+202E、U+2066～U+2069〕、孤立代理字元);不自寫第二份跳脫函數;不得 `` `from '${x}'` `` 原樣代入.識別字位置(表名)由 R-02 之合法識別字檢查保證;布林值(`useCreateStorage`)由 `isbol` 保證.一般輸入(無特殊字元)之產出與舊版逐字元相同.
 2. 各表檔之匯入路徑由 `getSrc` 產生:相對於 `fdIndex`,兩者皆以解析目錄連結後之位置計算,分隔字元為 `/`,其內之 `%`、`#`、`?` 編為 `%25`、`%23`、`%3F`,其他字元(空白、中文等)照舊;編碼先於 `cvJsStr`.`opt.fpBuild` 為呼叫端所給之匯入路徑本身(可能已編碼或為套件名),不另編碼.
 3. 表檔與 `fdIndex` 之根不同(不同磁碟或網路分享)而 `path.relative` 得絕對路徑時,拋 `invalid fdSrc: must be on the same drive or share as fdIndex`,不寫檔、不印 `genIndex done`.
 4. 解析目錄連結以 `fs.realpathSync` 為之(`getRealFds`),不用 `fsRealPath`:Node 載入 ES 模組時即以前者取檔案之實際位置;後者為原生版,另會把替代磁碟代號、網路磁碟機與大小寫改為實際者,而 Node 載入時不改.任一資料夾無法取得時,兩者皆取絕對路徑,不混用.產出檔之辨認(R-02)為路徑比對,仍用 `fsRealPath`.
@@ -71,14 +71,14 @@
 
 ## R-04 `genIndex` 原子寫入且成功後才報完成
 
-**規則**:產出檔以 wsemi `fsWriteTextAtomic(fpIndex, t, { createParent: false })` 寫入(同夾暫存檔再改名,不留半截檔;`fdIndex` 不存在者已由 R-05 擋下,`createParent: false` 使其於檢查後才消失時失敗而不建出多餘資料夾);**檢查回傳**,經 wsemi `chkFsResult(r, 'failed to write index file')`,失敗即拋固定訊息,原因為系統錯誤者其代碼置於 `code`(不附 `cause`),其他原因(如產出檔之位置為既有資料夾)沒有 `code`;`genIndex done` 只在寫入成功後輸出.
+**規則**:產出檔以 wsemi `fsWriteTextAtomic(fpIndex, t, { createParent: false })` 寫入(同夾暫存檔再改名,不留半截檔;`fdIndex` 不存在者已由 R-05 擋下,`createParent: false` 使其於檢查後才消失時失敗而不建出多餘資料夾);**檢查回傳**,經 wsemi `chkFsResult(r, 'failed to write index file')`,失敗即拋固定訊息,原因為系統錯誤者其代碼置於 `code`(不附 `cause`),產出檔之位置為既有資料夾者為 `EISDIR`、為連結者為 `EINVAL`(wsemi 1.9.128 起);`genIndex done` 只在寫入成功後輸出.
 
 **why**:舊版 `writeFileSync` 直接覆寫,中斷留半截檔;失敗路徑上之 `genIndex done` 使呼叫端誤以為完成.
 
 **站點全集**(盤點指令:`git grep -nE 'fs\.writeFileSync\(|fsWriteTextAtomic\(|writeFile\(|chkFsResult\(' -- src`,於 2026-12-24 實跑:2 行命中 `src/genIndex.mjs:193` 寫入、`:194` 檢查)
 - 1 站,已套;`genTestdata` 之寫檔由呼叫端提供之 `genModelsByTabs`／ORM 負責,不在本條.
 
-**判準**:指令命中 2 行,每一處 `fsWriteTextAtomic` 其後皆有 `chkFsResult`;I51(目標為資料夾:拋錯而沒有 `code`,不輸出 done)、I52(成功無暫存殘留)、I53(系統錯誤之 `code`)皆綠.
+**判準**:指令命中 2 行,每一處 `fsWriteTextAtomic` 其後皆有 `chkFsResult`;I51(目標為資料夾:拋錯而 `code` 為 `EISDIR`,不輸出 done)、I52(成功無暫存殘留)、I53(系統錯誤之 `code`)皆綠.
 
 **測試對照**:`unit-genIndexGuard` I51–I53.
 
@@ -134,7 +134,7 @@
 2. `funTest` 拋錯或 reject:原值先經 `maskDiagErr`,訊息 `failed to run funTest of table[表]: 原訊息`、`cause`、`code` 皆取自遮罩後之結果.`code` 只帶非空字串,不從 `cause` 取,不轉換型別;原錯之訊息為空時依序改用 `code`(非空字串)與 `name`(非空字串且不為 `Error`);皆無者與拋出不是錯誤也不是字串之值者為 `unknown error`.
 3. `funTest` 須回傳(或 resolve)陣列或物件;`[]` 與 `{}` 為沒有測試資料,resolve `undefined` 且不呼叫 `createStorage`、`save`.是否為陣列以 `Array.isArray` 判定,偽造陣列標籤之物件為單一物件(R-07 第 6 點);單一物件是否為空以 `iseobj` 判定,不用 `size`(有值為 0 之 `length` 欄時得 0).
 4. 寫入結果經 `getItemsFail`(R-07)判定.應有之各筆於呼叫 `save` 前取淺複本(陣列依 `length` 逐一取出,不用展開或 `slice`:兩者分別依陣列之迭代器與 `constructor`,被覆寫時所得筆數可能少於實際),`save` 收到者與 resolve 者仍為 `funTest` 之原參照.`save`、`createStorage` 本身之 reject 原錯外拋.
-5. 有失敗者 reject,清單為有效之 JSON,每筆為 `{ k, id, err }`,至多 10 筆,逾者接 `, ... (總數 in total)`.`id` 與 `err` 先逐值遮罩再序列化,不得對序列化後之文字遮罩:`err` 經 `maskDiagText`;`id` 取其 JSON 資料後經 `maskDiagCopy`(以鍵名判定之遮罩有效),`bigint` 轉為字串,無法序列化者(循環、`toJSON` 拋錯等)該筆不列 `id`,不改拋原生錯誤,不帶出其所拋之文字.`id` 與 `err` 各至多 1000 字元,逾者各自截短.已知限制:`err` 為文字,其內之 JSON 又含經跳脫之 JSON 時,`maskDiagText` 遮不到內層含雙引號之密碼之後半,三層以上者遮不到內層之密碼;由 wsemi 解決,本套件不另寫遮罩.
+5. 有失敗者 reject,清單為有效之 JSON,每筆為 `{ k, id, err }`,至多 10 筆,逾者接 `, ... (總數 in total)`.`id` 與 `err` 先逐值遮罩再序列化,不得對序列化後之文字遮罩:`err` 經 `maskDiagText`;`id` 取其 JSON 資料後經 `maskDiagCopy`(以鍵名判定之遮罩有效),`bigint` 轉為字串,無法序列化者(循環、`toJSON` 拋錯等)該筆不列 `id`,不改拋原生錯誤,不帶出其所拋之文字.`id` 與 `err` 各至多 1000 字元,逾者各自截短.`err` 內之多層 JSON(JSON 內又含經跳脫之 JSON)由 `maskDiagText` 整段遮罩各層之密碼(wsemi 1.9.126 起;含引號、反斜線之密碼亦同),本套件不另寫遮罩.
 6. 不輸出 console:`wo` 可能含連線資訊,錯誤已由 reject 表達.
 
 **why**:逐一對應之舊行為——缺 `save` 時為原生 `TypeError` 且 `funTest` 已執行;錯誤只剩文字;漏寫 `return` 靜默不寫入而回報成功;沒有該表時把含連線帳密之 `wo` 印出.遮罩之樣式看引號與跳脫,對序列化後之文字遮罩時遮不到巢狀 JSON 與含引號之密碼,未閉合之引號會吞掉其後各筆,過長之一筆使後面各筆與結尾被截去.`save` 逐筆取出傳入之陣列時,事後才取之筆數為 0 而當成全部成功.各位址皆連線失敗之錯誤,訊息為空而原因只在 `code`.

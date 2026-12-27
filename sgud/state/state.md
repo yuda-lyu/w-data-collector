@@ -13,8 +13,8 @@
 |---|---|---|---|
 | `genIndex` 僅列舉 `fdSrc` 第 1 層(`fsTreeFolder(fdSrc, { levelLimit: 1 })`) | 已做 | R-01 | `unit-genIndexLevel`、`unit-genIndex` |
 | `genIndex` 只列 `.mjs`／`.js` 一般檔,以路徑比對排除本次產出檔;表名須為合法、非保留(含 `build`、`cs`、`ds`)、不重複之識別字,否則拋 `INVALID_TABLE_NAME`(`err.names`)且不寫檔 | 已做 | R-02 | `unit-genIndexGuard` I10–I16、I20–I25 |
-| `genIndex` 產出檔內之字串(`import` 路徑)經 wsemi `cvJsStr` 跳脫,含 U+007F～U+009F 與雙向控制字元(U+200E、U+200F、U+202A～U+202E、U+2066～U+2069);各表檔之匯入路徑另編碼 `%`、`#`、`?`,以解析目錄連結後之位置計算,與 `fdIndex` 之根不同者拋錯不寫檔;一般輸入之產出與舊版逐字元相同 | 已做 | R-03 | `unit-genIndexGuard` I01–I05、I30–I37、I43 |
-| `genIndex` 以 `fsWriteTextAtomic` 原子寫入,失敗拋 `failed to write index file`(系統錯誤之代碼置於 `code`),成功後才輸出 `genIndex done` | 已做 | R-04 | `unit-genIndexGuard` I51–I53 |
+| `genIndex` 產出檔內之字串(`import` 路徑)經 wsemi `cvJsStr` 跳脫,含 U+007F～U+009F 與雙向控制字元(U+061C、U+200E、U+200F、U+202A～U+202E、U+2066～U+2069);各表檔之匯入路徑另編碼 `%`、`#`、`?`,以解析目錄連結後之位置計算,與 `fdIndex` 之根不同者拋錯不寫檔;一般輸入之產出與舊版逐字元相同 | 已做 | R-03 | `unit-genIndexGuard` I01–I05、I30–I37、I43 |
+| `genIndex` 以 `fsWriteTextAtomic` 原子寫入,失敗拋 `failed to write index file`(系統錯誤之代碼,或位置為資料夾之 `EISDIR` 置於 `code`),成功後才輸出 `genIndex done` | 已做 | R-04 | `unit-genIndexGuard` I51–I53 |
 | 寫入目標與入口參數先檢查:`genIndex` 之 `fdSrc`／`fdIndex`(須為既有資料夾)／`opt.fnIndex`(單一檔名)、`genTestdata` 之 `opt.fdModels`(給了而無效即拒)、`build` 之 `params`／`keyTable`／`settings`(訊息不回顯傳入值) | 已做 | R-05 | `unit-genIndexGuard` I40–I42、I50、I62–I63、`unit-genTestdataTarget` T20、T30、`unit-buildGuard` U10–U11、U21–U23 |
 | `genIndex`、`genTestdata`、`build` 之 `opt` 皆經 `getOptReader` 讀取 | 已做 | R-06 | `unit-genIndexGuard` I60–I61、`unit-genTestdataTarget` T40–T42、`unit-buildGuard` U30–U33 |
 | `getItemsFail` 只認 `ok === 1` 且筆數須與輸入相符;是否為陣列以 `Array.isArray` 判定 | 已做 | R-07 | `unit-getItemsFail` G01–G12、G20–G33 |
@@ -31,11 +31,11 @@
 - 破壞性變更(晚於 1.0.113)見 README 之 Breaking changes.
 
 ## 驗證
+- 2026-12-26(配合 wsemi 1.9.128,晚於 1.0.114):`src` 只改 JSDoc;I51 之期望改為帶 `EISDIR`,全套 367 passing、0 failing;以較舊之 wsemi 執行時該案為紅.多層 JSON 之遮罩以 6 層、4 種密碼(含引號、反斜線、空白)實測皆整段遮蔽.
 - 2026-12-25(wsemi 1.9.127,Windows):`npm test` 367 passing、0 failing.eslint(`src`、`test`)0 problems;readme-lint 通過.
 - 2026-12-24 改回檢查:收尾輪之程式改動逐項改回(32 種),皆有對應之案轉紅;另以改前之 `src/` 跑新測試,轉紅 46 案.其前一輪之變異檢查於收尾輪未重跑.
 
 ## 已知缺口
-- 寫入失敗清單之 `err` 為多層 JSON 文字時,內層之密碼可能未完全遮蔽(wsemi `maskDiagText` 之限制,列於 README).
 - 規則帳本尚缺 `build` 欄位整理之規則.
 - 空 `fdSrc`(0 個表檔)仍照舊產出空 `ds`,未改為拋錯.
 - `opt.fdModels` 不論 `opt.useGenModels` 之值皆嚴格檢查.

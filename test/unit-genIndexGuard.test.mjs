@@ -795,7 +795,7 @@ describe(`genIndexGuard`, function() {
         })
 
         it(`I51 fnIndex指向既有資料夾時拋錯, 資料夾與暫存檔皆不變, 不印genIndex done`, function() {
-            //D4: 目標非一般檔即失敗; 此時沒有系統錯誤, 故不帶code
+            //D4: 目標非一般檔即失敗; code為wsemi所給之狀態不合代碼
             let fd = mk('i51')
             put(`${fd}/tables`, 'users.mjs')
             fs.mkdirSync(`${fd}/index.mjs`, { recursive: true })
@@ -810,7 +810,7 @@ describe(`genIndexGuard`, function() {
                 console.log = orig
             }
             assert.strict.equal(err.message, 'failed to write index file')
-            assert.strict.equal('code' in err, false)
+            assert.strict.equal(err.code, 'EISDIR')
             assert.ok(fs.statSync(`${fd}/index.mjs`).isDirectory())
             assert.strict.deepStrictEqual(fs.readdirSync(fd).sort(), ['index.mjs', 'tables'])
             assert.strict.deepStrictEqual(logs, [])
