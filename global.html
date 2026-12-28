@@ -145,8 +145,8 @@
 <p>給予params.funTest時，回傳物件之funTestAndSave(wo)將測試資料寫入wo[keyTable]，全部成功時resolve測試資料，沒有測試資料(空陣列或空物件)時不寫入而resolve undefined，其餘皆reject：
 ①wo須為非空物件且含該資料表，該資料表須有save函數(useCreateStorage為true時另須有createStorage函數)，皆於呼叫funTest之前檢查。
 ②funTest拋錯或reject時為failed to run funTest of table[表]: 原訊息，原錯誤置於cause，其code為非空字串時一併帶出，三者皆已遮罩憑證；原錯誤之訊息為空時依序改用其code、name(不為Error者)，皆無時為unknown error。
-③funTest須回傳(或resolve)陣列或物件，漏寫return而得undefined者亦視為無效。
-④save之回傳以getItemsFail逐筆判定，應有筆數於呼叫save前取得(save改動傳入之陣列時不受影響)；未確認成功者列於訊息(至多10筆並附總筆數，每筆含位置k、主鍵id與err，憑證已逐值遮罩，id與err各至多1000字元，id無法序列化者不列id)；save或createStorage本身reject時原錯誤外拋。
+③funTest須回傳(或resolve)陣列或物件，漏寫return而得undefined者亦視為無效；回傳Promise或其他具then方法之物件者，等待其完成後取所resolve之值。
+④save之回傳以getItemsFail逐筆判定，應有筆數於呼叫save前取得(save改動傳入之陣列時不受影響)；未確認成功者列於訊息(至多10筆並附總筆數，每筆含位置k、主鍵id與err，憑證已逐值遮罩，id與err各至多保留1000字元，逾者截短後另接...，id無法序列化者不列id)；save或createStorage本身reject時原錯誤外拋。
 寫入失敗時不回滾已寫入之各筆，可能已有部分或全部寫入；funTest每次產生相同主鍵者可直接重試，每次產生新主鍵者重試會多出資料列，須先清空該資料表。</p></li></ul></dd>
     
 
@@ -386,7 +386,7 @@ console.log(r.keys, r.kpHead)
 
             
 
-            <td class="description last"><p>輸入資料表中文名稱，未給時取keyTable</p></td>
+            <td class="description last"><p>輸入資料表中文名稱，未給或不是非空字串時取keyTable</p></td>
         </tr>
 
     
@@ -420,7 +420,7 @@ console.log(r.keys, r.kpHead)
 
             
 
-            <td class="description last"><p>輸入資料表英文名稱，未給時取keyTable</p></td>
+            <td class="description last"><p>輸入資料表英文名稱，未給或不是非空字串時取keyTable</p></td>
         </tr>
 
     
@@ -454,7 +454,7 @@ console.log(r.keys, r.kpHead)
 
             
 
-            <td class="description last"><p>輸入資料表解析物件，未給時為null</p></td>
+            <td class="description last"><p>輸入資料表解析物件，未給或不是非空物件(含空物件)時為null</p></td>
         </tr>
 
     
@@ -488,7 +488,7 @@ console.log(r.keys, r.kpHead)
 
             
 
-            <td class="description last"><p>輸入產生新資料之函數，未給時為null</p></td>
+            <td class="description last"><p>輸入產生新資料之函數，未給或不是函數時為null</p></td>
         </tr>
 
     
@@ -556,7 +556,7 @@ console.log(r.keys, r.kpHead)
 
             
 
-            <td class="description last"><p>輸入資料表擴充物件，未給時為null</p></td>
+            <td class="description last"><p>輸入資料表擴充物件，未給或不是非空物件(含空物件)時為null</p></td>
         </tr>
 
     
@@ -739,7 +739,7 @@ console.log(r.keys, r.kpHead)
     <dd class="tag-description"><ul class="dummy"><li><p>由各資料表定義*.mjs檔產生資料表收集物件ds</p>
 <p>僅列舉fdSrc下第1層之一般檔，且副檔名須為.mjs或.js(大小寫須相符)，子資料夾與其他檔(README.md、*.json等)不列入，本次之產出檔(以路徑比對)亦不列入。
 檔名去副檔名後即為資料表名稱(ds之鍵與import繫結名)，須為合法識別字、不為保留字(含build、cs、ds)且不重複(例如a.mjs與a.js並存)，否則拋錯且不寫檔，不自動改名；錯誤物件之code為'INVALID_TABLE_NAME'，names為不合法之檔名陣列(供定位，訊息不含檔名)。
-各資料表定義檔之匯入路徑為由fdIndex起之相對路徑，兩者皆以解析目錄連結後之位置計算(同Node載入ES模組之作法)，其內之%、#、?分別寫為%25、%23、%3F(ES模組之匯入路徑依網址規則解析)，其他字元照舊；兩者之根不同(不同磁碟或網路分享)而無相對路徑時，拋錯invalid fdSrc: must be on the same drive or share as fdIndex且不寫檔。
+各資料表定義檔之匯入路徑為由fdIndex起之相對路徑，兩者皆以解析目錄連結後之位置計算(同Node載入ES模組之作法；fdSrc或fdIndex本身為目錄連結者亦同)，其內之%、#、?分別寫為%25、%23、%3F，分隔字元為/之平台上名稱內之反斜線寫為%5C(ES模組之匯入路徑依網址規則解析)，其他字元照舊；兩者之根不同(不同磁碟或網路分享)而無相對路徑時，拋錯invalid fdSrc: must be on the same drive or share as fdIndex且不寫檔。
 產出檔以原子寫入(先寫同資料夾之暫存檔再改名取代)，寫入失敗即拋錯failed to write index file，原因為系統錯誤時其代碼(如EPERM)置於錯誤物件之code(產出檔之位置已有同名資料夾者為EISDIR)，成功後才輸出genIndex done。
 fdSrc與fdIndex須為非空且非純空白之字串，無效即拋錯(如invalid fdSrc: must be a non-empty string)；fdIndex不是既有資料夾時拋錯invalid fdIndex: must be an existing folder，不自動建立；皆先於讀取資料表定義檔與任何寫入。opt給了而非一般物件(陣列、函數、類別實例等)亦拋錯(invalid opt: must be a readable object)。</p></li></ul></dd>
     
@@ -747,7 +747,7 @@ fdSrc與fdIndex須為非空且非純空白之字串，無效即拋錯(如invalid
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="genIndex.mjs.html">genIndex.mjs</a>, <a href="genIndex.mjs.html#line114">line 114</a>
+        <a href="genIndex.mjs.html">genIndex.mjs</a>, <a href="genIndex.mjs.html#line134">line 134</a>
     </li></ul></dd>
     
 
@@ -1136,7 +1136,7 @@ genIndex('./src/schema/tables', './src/schema', {})
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="genTestdata.mjs.html">genTestdata.mjs</a>, <a href="genTestdata.mjs.html#line58">line 58</a>
+        <a href="genTestdata.mjs.html">genTestdata.mjs</a>, <a href="genTestdata.mjs.html#line59">line 59</a>
     </li></ul></dd>
     
 
@@ -1465,12 +1465,12 @@ genTestdata(ds, woItems, {})
             
                 <td class="default">
                 
-                    <code>'./models'</code>
+                    <code>`${path.resolve()}/models`</code>
                 
                 </td>
             
 
-            <td class="description last"><p>輸入產生models放置的資料夾位置，預設為工作路徑下的models；給了須為非空且非純空白之字串，無效即reject</p></td>
+            <td class="description last"><p>輸入產生models放置的資料夾位置，原樣傳入opt.genModelsByTabs，預設為工作路徑下的models之絕對路徑；給了須為非空且非純空白之字串，無效即reject</p></td>
         </tr>
 
     
@@ -1755,7 +1755,7 @@ console.log(getItemsFail(undefined, { id: 'id-a' })) //回傳不是陣列
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 06:58:07 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 16:15:26 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
