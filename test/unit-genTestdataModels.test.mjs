@@ -151,6 +151,35 @@ describe(`genTestdata models`, function() {
             assert.deepEqual(evs, ['save:PM2.5-1', 'save:tabA-1', 'log:genTestdata done'])
         })
 
+        it(`T56 資料表鍵名為__proto__者照常寫入, 傳入genModelsByTabs之各表設定亦含該表`, async function() {
+            //N3、R-11: 以一般指派寫入時改到物件之原型而缺該表
+            let evs = []
+            let own = (o, k, value) => Object.defineProperty(o, k, { value, writable: true, enumerable: true, configurable: true })
+            let ds = {}
+            let wo = {}
+            for (let k of ['__proto__', 'tabA']) {
+                own(ds, k, build({ keyTable: k, settings, funTest: () => [{ id: `${k}-1` }] }))
+                own(wo, k, {
+                    save: async (rs) => {
+                        evs.push(`save:${rs.map((v) => v.id).join(',')}`)
+                        return rs.map(() => okSave)
+                    },
+                })
+            }
+            let tabs = null
+            let genModelsByTabs = (fd, v) => {
+                tabs = v
+            }
+            let r = await exec(evs, ds, wo, { useGenModels: true, genModelsByTabs, fdModels: './m' })
+            assert.equal(r, null)
+            assert.deepEqual(evs, ['log:genModels done', 'save:__proto__-1', 'save:tabA-1', 'log:genTestdata done'])
+            assert.deepEqual(Object.keys(tabs), ['__proto__', 'tabA'])
+            assert.equal(Object.getPrototypeOf(tabs), Object.prototype)
+            for (let k of ['__proto__', 'tabA']) {
+                assert.equal(Object.getOwnPropertyDescriptor(tabs, k).value, settings)
+            }
+        })
+
         it(`T55 沒有funTestAndSave之資料表略過, 其餘照常寫入`, async function() {
             //N3: 未給funTest之資料表沒有測試資料
             let { ds, wo, evs } = genCase()

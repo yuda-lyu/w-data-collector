@@ -147,6 +147,38 @@ describe(`build guard`, function() {
             assert.strict.deepStrictEqual(r.kpType, { 'id': 'STRING', 'PM2.5': 'DOUBLE', 'a': 'STRING', 'a.b': 'INTEGER' })
         })
 
+        it(`U26 欄名為__proto__時kpHead與kpType皆含該欄, 兩者仍為一般物件`, function() {
+            //R-11: 以一般指派寫入時字串值被忽略而缺該欄
+            let ss = JSON.parse('{"__proto__":{"name":"原型","type":"INTEGER"},"id":{"name":"主鍵","type":"STRING"}}')
+            let r = build({ keyTable: 'tests', settings: ss })
+            assert.strict.deepStrictEqual(r.keys, ['__proto__', 'id'])
+            for (let [kp, v] of [[r.kpHead, '原型'], [r.kpType, 'INTEGER']]) {
+                assert.strict.deepStrictEqual(Object.keys(kp), ['__proto__', 'id'])
+                assert.strict.equal(Object.getOwnPropertyDescriptor(kp, '__proto__').value, v)
+                assert.strict.equal(Object.getPrototypeOf(kp), Object.prototype)
+            }
+        })
+
+        for (let v of ['', {}, 5, null, undefined]) {
+            it(`U27 選填鍵為${JSON.stringify(v) ?? 'undefined'}時視為未給, 用各鍵之預設`, function() {
+                //B2: 選填鍵給了而無效者取預設(K3), 名稱須為非空字串, parser與ext須為非空物件, funNew須為函數
+                let r = build({ keyTable: 'tests', settings, tableNameCht: v, tableNameEng: v, parser: v, funNew: v, ext: v })
+                assert.strict.deepStrictEqual([r.tableNameCht, r.tableNameEng, r.parser, r.funNew, r.ext], ['tests', 'tests', null, null, null])
+            })
+        }
+
+        it(`U28 選填鍵有效時照用`, function() {
+            //B2: 有效值不被改寫
+            let parser = { a: 1 }
+            let ext = { b: 1 }
+            let funNew = () => {}
+            let r = build({ keyTable: 'tests', settings, tableNameCht: '測試', tableNameEng: 'Tests', parser, funNew, ext })
+            assert.strict.deepStrictEqual([r.tableNameCht, r.tableNameEng], ['測試', 'Tests'])
+            assert.strict.equal(r.parser, parser)
+            assert.strict.equal(r.funNew, funNew)
+            assert.strict.equal(r.ext, ext)
+        })
+
         it(`U25 欄位未給name或type、或其值不是非空字串時, kpHead或kpType不含該欄, 不補其他值`, function() {
             //R-10: 取不到者不列入
             let ss = {

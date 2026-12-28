@@ -5,6 +5,7 @@ import get from 'lodash-es/get.js'
 import isfun from 'wsemi/src/isfun.mjs'
 import isobj from 'wsemi/src/isobj.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
+import setOwnKey from 'wsemi/src/setOwnKey.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import pmSeries from 'wsemi/src/pmSeries.mjs'
 
@@ -19,7 +20,7 @@ async function genModels(ds, fdModels, genModelsByTabs) {
     //tabs
     let tabs = {}
     each(ds, (v, k) => {
-        tabs[k] = v.settings
+        setOwnKey(tabs, k, v.settings) //資料表名可為__proto__, 一般指派不會成為鍵
     })
     // console.log('tabs', tabs)
 
@@ -43,7 +44,7 @@ async function genModels(ds, fdModels, genModelsByTabs) {
  * @param {Object} [opt={}] 輸入設定物件，預設{}
  * @param {Boolean} [opt.useGenModels=false] 輸入是否呼叫genModels，若資料庫與ORM為關聯資料庫時需設定為true，同時還需給予opt.genModelsByTabs。預設為false
  * @param {Function} [opt.genModelsByTabs=null] 輸入可由ds與wo產生models的函數，可為同步或非同步函數，等待其完成後才寫入資料，失敗(拋錯或reject)即外拋而不寫入任何資料表。若資料庫與ORM為關聯資料庫時則需給予，可由程式碼import genModelsByTabs from 'w-orm-reladb/src/genModelsByTabs.mjs'取得genModelsByTabs，並再設定給opt.genModelsByTabs
- * @param {String} [opt.fdModels='./models'] 輸入產生models放置的資料夾位置，預設為工作路徑下的models；給了須為非空且非純空白之字串，無效即reject
+ * @param {String} [opt.fdModels=`${path.resolve()}/models`] 輸入產生models放置的資料夾位置，原樣傳入opt.genModelsByTabs，預設為工作路徑下的models之絕對路徑；給了須為非空且非純空白之字串，無效即reject
  * @return {Promise} 回傳Promise，resolve代表產生成功，reject代表產生失敗
  * @example
  *

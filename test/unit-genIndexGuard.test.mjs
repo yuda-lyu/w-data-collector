@@ -196,6 +196,29 @@ describe(`genIndexGuard`, function() {
             assert.ok(fs.readFileSync(`${fd}/up/tables/deep/ix.mjs`, 'utf8').startsWith('import a from \'./../a.mjs\'\n'))
         })
 
+        for (let useCreateStorage of [false, true]) {
+            it(`I06 資料表名稱為__proto__時亦成為ds之自有鍵(useCreateStorage為${useCreateStorage}), 其他資料表照常`, async function() {
+                //R-11: 以一般指派寫入時改到ds之原型而缺該表; 只有含此名稱時產出之該列不同, 其餘文字同I01
+                let fd = mk('i06')
+                let names = ['__proto__', '使用者'] //於各平台之列舉次序皆同
+                names.forEach((v) => put(`${fd}/tables`, `${v}.mjs`))
+                run(`${fd}/tables`, fd, { fpBuild: rel(fd, fpBuildReal), useCreateStorage })
+                let exp = expText(names.map((v) => `import ${v} from './tables/${v}.mjs'`), names, rel(fd, fpBuildReal), useCreateStorage)
+                let line = `    ds[k] = build(cs[k], { useCreateStorage: ${useCreateStorage} })\n`
+                assert.ok(exp.includes(line))
+                exp = exp.replace(line, `    Object.defineProperty(ds, k, { value: build(cs[k], { useCreateStorage: ${useCreateStorage} }), writable: true, enumerable: true, configurable: true })\n`)
+                assert.strict.equal(fs.readFileSync(`${fd}/index.mjs`, 'utf8'), exp)
+                let ds = await load(`${fd}/index.mjs`)
+                assert.strict.deepStrictEqual(Object.keys(ds), names)
+                assert.strict.equal(Object.getPrototypeOf(ds), Object.prototype)
+                for (let k of names) {
+                    let d = Object.getOwnPropertyDescriptor(ds, k)
+                    assert.strict.equal(d.value.keyTable, k)
+                    assert.strict.deepStrictEqual([d.writable, d.enumerable, d.configurable], [true, true, true])
+                }
+            })
+        }
+
     })
 
     describe(`D1 列舉範圍(P1、P2)`, function() {
@@ -330,6 +353,23 @@ describe(`genIndexGuard`, function() {
             assert.ok(n >= 4, 'simulated error must be reached for index and every listed file')
             let t = fs.readFileSync(`${fd}/index.mjs`, 'utf8')
             assert.strict.equal(t, expText(['import items from \'./items.mjs\'', 'import users from \'./users.mjs\''], ['items', 'users'], 'w-data-collector/src/build.mjs', false))
+        })
+
+        it(`I17 fdSrc本身為指向fdIndex之目錄連結時仍認得前次之產出檔, 重跑之產出與前次相同`, function() {
+            //D1: 以路徑比對(連結別名亦為同一檔)
+            let fd = mk('i17')
+            put(`${fd}/real`, 'users.mjs')
+            fs.symlinkSync(path.resolve(`${fd}/real`), path.resolve(`${fd}/link`), 'junction')
+            try {
+                run(`${fd}/real`, `${fd}/real`)
+                let t = fs.readFileSync(`${fd}/real/index.mjs`, 'utf8')
+                run(`${fd}/link`, `${fd}/real`)
+                assert.strict.equal(fs.readFileSync(`${fd}/real/index.mjs`, 'utf8'), t)
+                assert.strict.equal(t, expText(['import users from \'./users.mjs\''], ['users'], 'w-data-collector/src/build.mjs', false))
+            }
+            finally {
+                fs.rmdirSync(`${fd}/link`) //只拆連結
+            }
         })
 
     })
@@ -621,6 +661,138 @@ describe(`genIndexGuard`, function() {
             })
         }
 
+        for (let idxLink of [false, true]) {
+            it(`I44 fdSrc本身為目錄連結${idxLink ? '且fdIndex亦為目錄連結' : ''}時照常列舉, 產出與給實際位置者逐字相同, 實際匯入得該夾之資料表`, async function() {
+                //R-03: 兩者皆以解析目錄連結後之位置計算; 連結與所指之資料夾在不同深度, 旁邊另有同名之夾
+                let fd = mk('i44')
+                let fdIdx = path.join(fd, 'deep', 'er', 'idx')
+                let fdTab = path.join(fd, 'store', 'v1', 'tables')
+                fs.mkdirSync(fdIdx, { recursive: true })
+                put(fdTab, 'users.mjs', ctab('right'))
+                put(fdTab, 'README.md', '# not a table\n')
+                put(path.join(fdTab, 'sub'), 'nested.mjs')
+                let links = []
+                let mkLink = (target, name) => {
+                    let fp = path.join(fd, name)
+                    fs.symlinkSync(target, fp, 'junction')
+                    links.push(fp)
+                    return fp
+                }
+                try {
+                    let useIdx = idxLink ? mkLink(fdIdx, 'linkIdx') : fdIdx
+                    let useTab = mkLink(fdTab, 'linkTab')
+                    let opt = { fpBuild: rel(fdIdx, fpBuildReal) }
+                    assert.strict.deepStrictEqual(run(fdTab, fdIdx, opt), ['genIndex done'])
+                    let t = fs.readFileSync(`${fdIdx}/index.mjs`, 'utf8')
+                    assert.strict.equal(t, expText(['import users from \'./../../../store/v1/tables/users.mjs\''], ['users'], opt.fpBuild, false))
+                    fs.unlinkSync(`${fdIdx}/index.mjs`)
+                    assert.strict.deepStrictEqual(run(useTab, useIdx, opt), ['genIndex done'])
+                    assert.strict.equal(fs.readFileSync(`${fdIdx}/index.mjs`, 'utf8'), t)
+                    for (let v of [useIdx, fdIdx]) {
+                        let ds = await load(`${v}/index.mjs`)
+                        assert.strict.deepStrictEqual(Object.keys(ds), ['users'])
+                        assert.strict.equal(ds.users.keyTable, 'right')
+                    }
+                }
+                finally {
+                    links.forEach((fp) => fs.rmdirSync(fp)) //只拆連結
+                }
+                assert.ok(fs.existsSync(`${fdTab}/users.mjs`))
+            })
+        }
+
+        it(`I48 fdSrc為一般資料夾時照原寫法列舉, 不改用原生之實際位置(如網路磁碟機, 其原生位置未必能列舉)`, function() {
+            //R-03: 只有本身為連結者才取實際位置
+            let fd = mk('i48')
+            put(`${fd}/tables`, 'users.mjs')
+            let native = fs.realpathSync.native
+            let real = native(fd)
+            let n = 0
+            fs.realpathSync.native = (p, ...a) => {
+                let r = native(p, ...a)
+                if (!r.startsWith(real)) {
+                    return r
+                }
+                n++
+                return path.join(real, 'mapped', r.slice(real.length)) //該處不存在
+            }
+            try {
+                run(`${fd}/tables`, fd)
+            }
+            finally {
+                fs.realpathSync.native = native
+            }
+            assert.ok(n >= 1, 'simulated location must be reached')
+            assert.strict.equal(fs.readFileSync(`${fd}/index.mjs`, 'utf8'), expText(['import users from \'./tables/users.mjs\''], ['users'], 'w-data-collector/src/build.mjs', false))
+        })
+
+        it(`I45 fdSrc本身為目錄連結而fdIndex之實際位置無法取得時, 兩者皆依原寫法計算, 不混用`, function() {
+            //R-03: 同I39; 列舉所用之實際位置不可帶入匯入路徑之計算
+            let fd = mk('i45')
+            put(`${fd}/store/v1/tables`, 'users.mjs')
+            fs.mkdirSync(`${fd}/idx`)
+            fs.symlinkSync(path.resolve(`${fd}/store/v1/tables`), path.resolve(`${fd}/linkTab`), 'junction')
+            let orig = fs.realpathSync
+            let n = 0
+            let stub = (p, ...a) => {
+                if (path.basename(String(p)) === 'idx') {
+                    n++
+                    throw Object.assign(new Error('EACCES: simulated'), { code: 'EACCES' })
+                }
+                return orig(p, ...a)
+            }
+            stub.native = orig.native
+            fs.realpathSync = stub
+            try {
+                run(`${fd}/linkTab`, `${fd}/idx`)
+            }
+            finally {
+                fs.realpathSync = orig
+                fs.rmdirSync(`${fd}/linkTab`) //只拆連結
+            }
+            assert.ok(n >= 1, 'simulated error must be reached')
+            assert.ok(fs.readFileSync(`${fd}/idx/index.mjs`, 'utf8').startsWith('import users from \'./../linkTab/users.mjs\'\n'))
+        })
+
+        it(`I46 分隔字元為/之平台, 資料夾名稱含反斜線時, 匯入路徑之反斜線已編碼, 依網址規則解析回原檔`, async function() {
+            //R-03: 依網址規則反斜線視同/, 原樣寫入或改為/皆指到別的檔
+            let fd = mk('i46')
+            let name = 'we\\ird'
+            if (isWin) {
+                //Windows之名稱不能含反斜線, 故於執行genIndex之期間令path之分隔字元為/, 並把所得相對路徑內之夾名換成含反斜線者
+                put(`${fd}/we_ird/tables`, 'users.mjs')
+                let { sep, relative } = path
+                let n = 0
+                path.sep = '/'
+                path.relative = (...a) => {
+                    let r = relative(...a).replace(/\\/g, '/')
+                    if (r.includes('we_ird')) {
+                        n++
+                    }
+                    return r.replace('we_ird', name)
+                }
+                try {
+                    run(`${fd}/we_ird/tables`, fd)
+                }
+                finally {
+                    path.sep = sep
+                    path.relative = relative
+                }
+                assert.strict.equal(n, 1, 'simulated path must be reached')
+            }
+            else {
+                put(`${fd}/${name}/tables`, 'users.mjs', ctab('right'))
+                put(`${fd}/we/ird/tables`, 'users.mjs', ctab('wrong'))
+                run(`${fd}/${name}/tables`, fd, { fpBuild: rel(fd, fpBuildReal) })
+                let ds = await load(`${fd}/index.mjs`)
+                assert.strict.equal(ds.users.keyTable, 'right')
+            }
+            let m = fs.readFileSync(`${fd}/index.mjs`, 'utf8').match(/^import users from '(.*)'$/m)
+            assert.ok(m !== null, 'users must be imported')
+            assert.strict.equal(m[1], './we%5Cird/tables/users.mjs')
+            assert.strict.equal(fileURLToPath(new URL(m[1], 'file:///x/index.mjs'), { windows: false }), `/x/${name}/tables/users.mjs`)
+        })
+
         it(`I37 fpBuild為匯入路徑本身, 其內之%、#、?不另編碼`, function() {
             //R-03: 呼叫端給者即為匯入路徑, 可能已編碼
             let fd = mk('i37')
@@ -702,6 +874,41 @@ describe(`genIndexGuard`, function() {
             rejected(() => genIndex(`${fd}/f.mjs`, fd))
             assert.ok(!fs.existsSync(`${fd}/index.mjs`))
         })
+
+        for (let title of ['為懸空之目錄連結', '為目錄連結而實際位置無法取得']) {
+            it(`I47 fdSrc${title}時拋列舉之固定訊息, 不寫檔`, function() {
+                //P7: 不能解析者照原寫法交由列舉函數判定, 訊息不因此改變
+                let fd = mk('i47')
+                put(`${fd}/tables`, 'users.mjs')
+                fs.symlinkSync(path.resolve(`${fd}/tables`), path.resolve(`${fd}/linkTab`), 'junction')
+                let native = fs.realpathSync.native
+                let n = 0
+                if (title === '為懸空之目錄連結') {
+                    fs.rmSync(`${fd}/tables`, { recursive: true, force: true })
+                }
+                else {
+                    fs.realpathSync.native = (p, ...a) => {
+                        if (path.basename(String(p)) === 'linkTab') {
+                            n++
+                            throw Object.assign(new Error('EACCES: simulated'), { code: 'EACCES' })
+                        }
+                        return native(p, ...a)
+                    }
+                }
+                let err = null
+                try {
+                    err = rejected(() => genIndex(`${fd}/linkTab`, fd))
+                }
+                finally {
+                    fs.realpathSync.native = native
+                    fs.rmdirSync(`${fd}/linkTab`) //只拆連結
+                }
+                assert.strict.equal(err.message, 'invalid fd: must be an existing folder')
+                assert.strict.equal(err.code, 'ENOTDIR')
+                assert.strict.equal(n >= 1, title !== '為懸空之目錄連結')
+                assert.ok(!fs.existsSync(`${fd}/index.mjs`))
+            })
+        }
 
         for (let [title, mkIndex] of [['不存在', (fd) => `${fd}/none`], ['為檔案', (fd) => `${fd}/file`], ['為懸空之目錄連結', (fd) => `${fd}/link`]]) {
             it(`I50 fdIndex${title}時於開始前拋錯, 不讀取資料表定義檔, 不建立資料夾, 不印genIndex done`, function() {
@@ -811,6 +1018,7 @@ describe(`genIndexGuard`, function() {
             }
             assert.strict.equal(err.message, 'failed to write index file')
             assert.strict.equal(err.code, 'EISDIR')
+            assert.strict.equal(Object.hasOwn(err, 'cause'), false)
             assert.ok(fs.statSync(`${fd}/index.mjs`).isDirectory())
             assert.strict.deepStrictEqual(fs.readdirSync(fd).sort(), ['index.mjs', 'tables'])
             assert.strict.deepStrictEqual(logs, [])

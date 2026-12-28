@@ -9,14 +9,15 @@
 |---|---|---|
 | R-01 | 呼叫 wsemi 列舉函數(`fsTreeFolder` 等)須以設定物件明寫層數意圖,不用舊式數字或省略第 2 參數 | 已做 |
 | R-02 | `genIndex` 只列第 1 層 `.mjs`／`.js` 一般檔,以路徑比對排除本次產出檔;表名須為合法、非保留、不重複之識別字,否則拋錯不寫檔 | 已做 |
-| R-03 | 產出之 `index.mjs` 內由外部輸入而來之字串(`import` 路徑)一律經 wsemi `cvJsStr` 跳脫,不原樣代入樣板;各表檔之匯入路徑另依網址規則編碼 `%`、`#`、`?`,沒有相對路徑可寫者拋錯 | 已做 |
+| R-03 | 產出之 `index.mjs` 內由外部輸入而來之字串(`import` 路徑)一律經 wsemi `cvJsStr` 跳脫,不原樣代入樣板;各表檔之匯入路徑另依網址規則編碼 `%`、`#`、`?` 與名稱內之反斜線,沒有相對路徑可寫者拋錯;`fdSrc`、`fdIndex` 本身為目錄連結者皆可用 | 已做 |
 | R-04 | 產出檔以 `fsWriteTextAtomic` 原子寫入並檢查回傳,成功後才輸出 `genIndex done` | 已做 |
 | R-05 | 寫入目標與入口參數先檢查再動作:`fdSrc`／`fdIndex`(`chkPath`,後者另須為既有資料夾)、`fdModels` 與 `fnIndex`(`strictPath`)、`build` 之 `params`(`isPlainObj`) | 已做 |
 | R-06 | 三支函數(`genIndex`、`genTestdata`、`build`)之 `opt` 皆經 `getOptReader` 讀取,不直接解構或以 `||` 補預設 | 已做 |
 | R-07 | `getItemsFail` 只認 `ok === 1` 且筆數須與輸入相符,其餘一律列為失敗;是否為陣列以 `Array.isArray` 判定;回傳形狀 `{ k, id, err }` 為對外契約 | 已做 |
-| R-08 | `funTestAndSave`:全部檢查先於副作用;`funTest` 之錯誤與回傳、寫入結果皆須確認,無法確認即 reject;應有筆數於呼叫 `save` 前取得;外來文字先逐值遮罩憑證再序列化,不輸出 console | 已做 |
+| R-08 | `funTestAndSave`:全部檢查先於副作用;`funTest` 之結果一律等待,其錯誤與回傳、寫入結果皆須確認,無法確認即 reject;應有筆數於呼叫 `save` 前取得;外來文字先逐值遮罩憑證再序列化,不輸出 console | 已做 |
 | R-09 | `genTestdata`:等待 `opt.genModelsByTabs` 完成才寫入;`ds` 須為物件;逐表依序,失敗即停止 | 已做 |
 | R-10 | 以外來之鍵名(欄名、資料表名)取值時用陣列路徑,不組路徑字串 | 已做 |
+| R-11 | 以外來之鍵名(欄名、資料表名)寫入普通物件時用 wsemi `setOwnKey`,產出碼內用 `Object.defineProperty`,使 `__proto__` 亦成為自有鍵 | 已做 |
 
 ## R-01 wsemi 列舉函數須以設定物件明寫層數意圖
 
@@ -27,8 +28,8 @@
 
 **why**:省略第 2 參數之舊寫法於新版**靜默**由第 1 層變窮舉(無從以錯誤攔截),`fdSrc` 下若有子資料夾(輔助檔、備份夾),其內之檔會被產入 `index.mjs` 之 `import` 與物件清單.
 
-**站點全集**(盤點指令:`git grep -nE '\b(fsTreeFolder|fsTreeFolderWithHash|fsGetFilesInFolder|fsGetFilesWithHashInFolder|fsGetFoldersInFolder)(Core)?\s*\(' -- src gi.mjs gt.mjs`;2026-12-24 實跑 1 行命中,範圍限程式檔,避免命中本帳本與狀態檔之說明文字)
-- `src/genIndex.mjs:142` `fsTreeFolder(fdSrc, { levelLimit: 1 })`:1 站,已套(第 1 層)
+**站點全集**(盤點指令:`git grep -nE '\b(fsTreeFolder|fsTreeFolderWithHash|fsGetFilesInFolder|fsGetFilesWithHashInFolder|fsGetFoldersInFolder)(Core)?\s*\(' -- src gi.mjs gt.mjs`;2026-12-28 實跑 1 行命中,範圍限程式檔,避免命中本帳本與狀態檔之說明文字)
+- `src/genIndex.mjs:162` `fsTreeFolder(getFdList(fdSrc), { levelLimit: 1 })`:1 站,已套(第 1 層;`getFdList` 見 R-03 第 5 點)
 - 共 1 站;根目錄範例 `gi.mjs`、`gt.mjs`、README、JSDoc 無此類呼叫
 
 **判準**:盤點指令之每一處第 2 參數皆為物件;`test/unit-genIndexLevel.test.mjs` 全綠;植入「改回舊式數字／省略／`levelLimit: 2`／`null`／`0`／空物件」皆須轉紅(變異證據見 `sgud/exp/experience.md`).
@@ -45,29 +46,30 @@
 
 **why**:舊版把子資料夾、`README.md`、`a.json`(得 `aon`)等都寫成 `import`,產出檔無法載入卻仍印 `genIndex done`;同夾重跑時前次產出檔被匯入自身;`user-info.mjs`、`class.mjs` 等造成語法錯誤.
 
-**站點全集**(盤點指令:`git grep -nE 'fsTreeFolder\(|canon\(v\.path\)|RE_IDENT\.test|BANS\.has|err\.code = .INVALID_TABLE_NAME' -- src`,於 2026-12-24 實跑:4 行命中,即 `src/genIndex.mjs` 之 `:142` `fsTreeFolder`、`:148` `canon(v.path)`、`:166` `RE_IDENT.test` 與 `BANS.has`(同一行)、`:169` `err.code`;須為此 4 行)
+**站點全集**(盤點指令:`git grep -nE 'fsTreeFolder\(|canon\(v\.path\)|RE_IDENT\.test|BANS\.has|err\.code = .INVALID_TABLE_NAME' -- src`,於 2026-12-28 實跑:4 行命中,即 `src/genIndex.mjs` 之 `:162` `fsTreeFolder`、`:168` `canon(v.path)`、`:186` `RE_IDENT.test` 與 `BANS.has`(同一行)、`:189` `err.code`;須為此 4 行)
 - 僅 `src/genIndex.mjs` 一檔涉及,5 個檢查點(列舉、排除產出檔、識別字、保留字、錯誤碼),均已套.
 
 **判準**:上列指令命中如上;`BANS` 之每一字皆拒收(`test/unit-genIndexGuard.test.mjs` I21 逐字列舉)
 
-**測試對照**:`unit-genIndexGuard` I10–I16(列舉對象與產出檔排除:非程式檔、同夾重跑、以路徑不以名稱、Windows 大小寫、目錄連結;I15 為檔案本身不能解析實際位置時以既存之上層比對,I16 為無法取得實際位置時退回絕對路徑)、I20–I24(非法名、保留字、重複、`err.code`/`err.names`、不寫檔、舊檔不動、訊息固定);I01–I05 釘住一般輸入之產出逐字元不變.
+**測試對照**:`unit-genIndexGuard` I10–I17(列舉對象與產出檔排除:非程式檔、同夾重跑、以路徑不以名稱、Windows 大小寫、目錄連結;I15 為檔案本身不能解析實際位置時以既存之上層比對,I16 為無法取得實際位置時退回絕對路徑,I17 為 `fdSrc` 本身是指向 `fdIndex` 之目錄連結)、I20–I24(非法名、保留字、重複、`err.code`/`err.names`、不寫檔、舊檔不動、訊息固定);I01–I05 釘住一般輸入之產出逐字元不變.
 
 ## R-03 產出檔內由外部輸入而來之字串須跳脫,匯入路徑須能解析回原檔
 
 **規則**
 1. `genIndex` 產出之 `index.mjs` 內,凡由呼叫端或檔案系統而來之字串(各表檔之相對路徑、`opt.fpBuild`)一律經 wsemi `cvJsStr` 轉為單引號字面值再代入樣板(跳脫反斜線、引號、控制字元〔含 U+007F–U+009F〕、U+2028／U+2029、雙向控制字元〔U+061C、U+200E、U+200F、U+202A～U+202E、U+2066～U+2069〕、孤立代理字元);不自寫第二份跳脫函數;不得 `` `from '${x}'` `` 原樣代入.識別字位置(表名)由 R-02 之合法識別字檢查保證;布林值(`useCreateStorage`)由 `isbol` 保證.一般輸入(無特殊字元)之產出與舊版逐字元相同.
-2. 各表檔之匯入路徑由 `getSrc` 產生:相對於 `fdIndex`,兩者皆以解析目錄連結後之位置計算,分隔字元為 `/`,其內之 `%`、`#`、`?` 編為 `%25`、`%23`、`%3F`,其他字元(空白、中文等)照舊;編碼先於 `cvJsStr`.`opt.fpBuild` 為呼叫端所給之匯入路徑本身(可能已編碼或為套件名),不另編碼.
+2. 各表檔之匯入路徑由 `getSrc` 產生:相對於 `fdIndex`,兩者皆以解析目錄連結後之位置計算,分隔字元為 `/`,其內之 `%`、`#`、`?` 編為 `%25`、`%23`、`%3F`,其他字元(空白、中文等)照舊;編碼先於 `cvJsStr`.只把該平台之分隔字元(`path.sep`)改為 `/`,不得一律把反斜線改為 `/`:分隔字元為 `/` 之平台上反斜線可為名稱之一部分,編為 `%5C`(網址規則把未編碼之反斜線視同 `/`).`opt.fpBuild` 為呼叫端所給之匯入路徑本身(可能已編碼或為套件名),不另編碼.
 3. 表檔與 `fdIndex` 之根不同(不同磁碟或網路分享)而 `path.relative` 得絕對路徑時,拋 `invalid fdSrc: must be on the same drive or share as fdIndex`,不寫檔、不印 `genIndex done`.
 4. 解析目錄連結以 `fs.realpathSync` 為之(`getRealFds`),不用 `fsRealPath`:Node 載入 ES 模組時即以前者取檔案之實際位置;後者為原生版,另會把替代磁碟代號、網路磁碟機與大小寫改為實際者,而 Node 載入時不改.任一資料夾無法取得時,兩者皆取絕對路徑,不混用.產出檔之辨認(R-02)為路徑比對,仍用 `fsRealPath`.
+5. `fdSrc` 本身為目錄連結者可用,與 `fdIndex` 相同:`fsTreeFolder` 不收本身為連結之資料夾,故由 `getFdList` 以 `fsRealPath` 取其實際位置後列舉;只對本身為連結者為之,一般資料夾照原寫法列舉(網路磁碟機等之原生實際位置未必能列舉).匯入路徑由 `path.join(fdSrc, 檔名)` 算起,不用列舉所得之 `v.path`:後者已是實際位置,`fdIndex` 退回絕對路徑時兩者即混用(第 4 點).懸空之連結、不存在者與檔案照舊由 `fsTreeFolder` 拋錯.
 
-**why**:ES 模組之匯入路徑依網址規則解析,`#`、`?` 起之文字被當成片段與查詢,`%20` 之類被解碼而指到另一個檔(該檔存在時不報錯);絕對路徑接在 `./` 之後則無法載入.`'`、`\` 使產出檔語法錯誤;`fdIndex` 為目錄連結時,Node 自產出檔之實際位置解析其內之相對路徑,依原寫法算出者會指到別處.依序 `replace` 樣板佔位時,內容含 `{src}`、`{cnms}` 會被後一次替換改寫;雙向控制字元原樣寫入時,編輯器顯示之原始碼與實際內容不同.
+**why**:ES 模組之匯入路徑依網址規則解析,`#`、`?` 起之文字被當成片段與查詢,`%20` 之類被解碼而指到另一個檔(該檔存在時不報錯);絕對路徑接在 `./` 之後則無法載入.`'`、`\` 使產出檔語法錯誤;`fdIndex` 為目錄連結時,Node 自產出檔之實際位置解析其內之相對路徑,依原寫法算出者會指到別處;`fdSrc` 為目錄連結時原本不能列舉,與 `fdIndex` 可用不一致.依序 `replace` 樣板佔位時,內容含 `{src}`、`{cnms}` 會被後一次替換改寫;雙向控制字元原樣寫入時,編輯器顯示之原始碼與實際內容不同.
 
-**站點全集**(盤點指令:`git grep -cE 'from \$\{' -- src` 與 `git grep -cE 'from \$\{cvJsStr\(' -- src`,於 2026-12-24 實跑:皆為 `src/genIndex.mjs:2`;兩數須相等;`git grep -nE 'getSrc\(|path\.relative\(|= getRealFds\(' -- src`,同日實跑:4 行命中 `src/genIndex.mjs` 之 `:60` 定義、`:61` 取實際位置、`:62` 取相對路徑、`:154` 呼叫)
-- `src/genIndex.mjs:77`(各表 `import`)、`:175`(`import build`):2 站,均已套;前者之路徑只由 `:154` 之 `getSrc` 產生,1 站,已套.
+**站點全集**(盤點指令:`git grep -cE 'from \$\{' -- src` 與 `git grep -cE 'from \$\{cvJsStr\(' -- src`,於 2026-12-28 實跑:皆為 `src/genIndex.mjs:2`;兩數須相等;`git grep -nE 'getSrc\(|path\.relative\(|= getRealFds\(' -- src`,同日實跑:4 行命中 `src/genIndex.mjs` 之 `:70` 定義、`:71` 取實際位置、`:72` 取相對路徑、`:174` 呼叫;`git grep -nE 'path\.sep|getFdList\(' -- src`,同日實跑:3 行命中 `:47` 定義、`:79` 分隔字元、`:162` 列舉)
+- `src/genIndex.mjs:87`(各表 `import`)、`:195`(`import build`):2 站,均已套;前者之路徑只由 `:174` 之 `getSrc` 產生,1 站,已套.
 
-**判準**:前兩條指令之計數相等,`path.relative` 只在 `getSrc` 內;I30 逐一對照跳脫表(`'`、`\`、`"`、換行、`\r`、`\t`、`${…}`、`` ` ``、`$&$'$`$$`、U+2028/9、孤立代理、NUL)——產出檔過 `node --check`,字串字面值還原為原值;I31 以含 `'` 之真實路徑實際載入;I33、I34 斷言產出檔不含 U+202E、U+200E、U+2066、U+007F、U+0085 之原字元;I35 實際匯入產出檔而得該夾之資料表(含 `a%20b` 旁另有 `a b` 之情形);I36 斷言問號已編碼且依網址規則解析回原檔(Windows 不能建立含問號之資料夾,以替身列舉);I37 釘住 `opt.fpBuild` 不另編碼;I38 以真實之目錄連結(`fdIndex`、`fdSrc` 之上層、兩者皆是)產出後,自連結與自實際位置各實際載入一次;I39 斷言任一方無法取得實際位置時兩者皆依原寫法計算;I43 為根不同(以 `\\?\` 前綴重現,僅 Windows 執行).
+**判準**:前兩條指令之計數相等,`path.relative` 只在 `getSrc` 內;I30 逐一對照跳脫表(`'`、`\`、`"`、換行、`\r`、`\t`、`${…}`、`` ` ``、`$&$'$`$$`、U+2028/9、孤立代理、NUL)——產出檔過 `node --check`,字串字面值還原為原值;I31 以含 `'` 之真實路徑實際載入;I33、I34 斷言產出檔不含 U+202E、U+200E、U+2066、U+007F、U+0085 之原字元;I35 實際匯入產出檔而得該夾之資料表(含 `a%20b` 旁另有 `a b` 之情形);I36 斷言問號已編碼且依網址規則解析回原檔(Windows 不能建立含問號之資料夾,以替身列舉);I37 釘住 `opt.fpBuild` 不另編碼;I38 以真實之目錄連結(`fdIndex`、`fdSrc` 之上層、兩者皆是)產出後,自連結與自實際位置各實際載入一次;I39 斷言任一方無法取得實際位置時兩者皆依原寫法計算;I43 為根不同(以 `\\?\` 前綴重現,僅 Windows 執行);I44 以 `fdSrc` 本身為真實之目錄連結(`fdIndex` 亦為連結者另一案)產出後實際載入,且與給實際位置者逐字相同;I45 斷言 `fdIndex` 之實際位置無法取得時兩者皆依原寫法計算;I46 為分隔字元 `/` 之平台上名稱含反斜線(Windows 以替身執行,其他平台以真實資料夾執行,旁有以 `/` 解讀時會誤取之夾);I47 為懸空連結與實際位置無法取得者;I48 釘住一般資料夾照原寫法列舉.
 
-**測試對照**:`unit-genIndexGuard` I30–I39、I43.
+**測試對照**:`unit-genIndexGuard` I30–I39、I43–I48.
 
 ## R-04 `genIndex` 原子寫入且成功後才報完成
 
@@ -75,10 +77,10 @@
 
 **why**:舊版 `writeFileSync` 直接覆寫,中斷留半截檔;失敗路徑上之 `genIndex done` 使呼叫端誤以為完成.
 
-**站點全集**(盤點指令:`git grep -nE 'fs\.writeFileSync\(|fsWriteTextAtomic\(|writeFile\(|chkFsResult\(' -- src`,於 2026-12-24 實跑:2 行命中 `src/genIndex.mjs:193` 寫入、`:194` 檢查)
+**站點全集**(盤點指令:`git grep -nE 'fs\.writeFileSync\(|fsWriteTextAtomic\(|writeFile\(|chkFsResult\(' -- src`,於 2026-12-28 實跑:2 行命中 `src/genIndex.mjs:213` 寫入、`:214` 檢查)
 - 1 站,已套;`genTestdata` 之寫檔由呼叫端提供之 `genModelsByTabs`／ORM 負責,不在本條.
 
-**判準**:指令命中 2 行,每一處 `fsWriteTextAtomic` 其後皆有 `chkFsResult`;I51(目標為資料夾:拋錯而 `code` 為 `EISDIR`,不輸出 done)、I52(成功無暫存殘留)、I53(系統錯誤之 `code`)皆綠.
+**判準**:指令命中 2 行,每一處 `fsWriteTextAtomic` 其後皆有 `chkFsResult`;I51(目標為資料夾:拋錯而 `code` 為 `EISDIR`,沒有 `cause`,不輸出 done)、I52(成功無暫存殘留)、I53(系統錯誤之 `code`)皆綠.
 
 **測試對照**:`unit-genIndexGuard` I51–I53.
 
@@ -89,23 +91,23 @@
 2. `genTestdata` 之 `opt.fdModels`(寫入目標,主控規格之 K3 例外鍵):未給走預設(工作路徑下 `models`),**給了而無效即拒**,以 `rd.strictPath('fdModels', 預設, { nonBlank: true })` 讀取,不退回預設;與 `useGenModels` 之值無關(見 state 之〈已知缺口〉).`genIndex` 之 `opt.fnIndex` 同(2026-12-22 主控複審定案:退回預設會覆寫既有之 `index.mjs`;`I62`),並加 `segment: true`:須為單一檔名,不得以路徑分隔、`..` 或絕對路徑寫到 `fdIndex` 之外(`I63`);Windows 不允許之檔名(尾端為點或空白、含禁用字元、保留裝置名)於各平台皆拒.
 3. `build` 之 `params`:`isPlainObj` 檢查,非一般物件(含未給)拋 `invalid params: must be a readable object`,先於讀 `opt` 與解構;其後 `keyTable`、`settings` 無效時拋 `invalid params.keyTable: must be a non-empty string`、`invalid params.settings: must be a non-empty object`(V19 格式,不回顯傳入值).
 
-**站點全集**(盤點指令:`git grep -nE 'chkPath\(|strictPath\(|isPlainObj\(|fsIsFolder\(' -- src`,於 2026-12-24 實跑:5 行命中——`src/build.mjs` 一、`src/genIndex.mjs` 三(`chkFd`、`fdIndex` 之既有資料夾、`fnIndex`)、`src/genTestdata.mjs` 一;須為 5)
-- `genIndex.mjs:38` 之 `chkFd` 經 `genIndex.mjs:117`、`:118` 兩處呼叫(fdSrc、fdIndex);共 5 個檢查點,均已套.
+**站點全集**(盤點指令:`git grep -nE 'chkPath\(|strictPath\(|isPlainObj\(|fsIsFolder\(' -- src`,於 2026-12-28 實跑:6 行命中——`src/build.mjs` 一、`src/genIndex.mjs` 四(`chkFd`、`getFdList`、`fdIndex` 之既有資料夾、`fnIndex`)、`src/genTestdata.mjs` 一;須為 6)
+- `genIndex.mjs:39` 之 `chkPath` 在 `chkFd` 內,經 `genIndex.mjs:137`、`:138` 兩處呼叫(fdSrc、fdIndex);共 5 個檢查點,均已套.另 1 行為 `genIndex.mjs:48` 之 `getFdList`,用於選取列舉位置(R-03 第 5 點),不是檢查點.
 
-**判準**:指令命中 5 行;I40–I42、I50(`fdIndex` 不存在、為檔案、為懸空之目錄連結,且 `fdSrc` 亦不存在時訊息仍為 `fdIndex`)、I62–I63、T20、T30、U10–U11、U21–U23 皆綠.
+**判準**:指令命中 6 行;I40–I42、I50(`fdIndex` 不存在、為檔案、為懸空之目錄連結,且 `fdSrc` 亦不存在時訊息仍為 `fdIndex`)、I62–I63、T20、T30、U10–U11、U21–U23 皆綠.
 
 **測試對照**:`unit-genIndexGuard` I14、I40–I42、I50、I62–I63;`unit-genTestdataTarget` T20、T30;`unit-buildGuard` U10–U11、U21–U23.
 
 ## R-06 三支函數之 `opt` 皆經 `getOptReader` 讀取
 
-**規則**:`genIndex`、`genTestdata`、`build` 以 `getOptReader(<標籤>, opt)` 取得 `rd`,選項經 `rd(key, 預設, 檢查, 描述, 預設描述)` 讀取(寬鬆:無效即用預設,`opt.debug === true` 時警告);寫入目標類之鍵走 `rd.strictPath`(R-05);不直接解構 `opt`、不以 `||`／`??` 補預設.對外之預設值、簽章與一般輸入之行為不變.
+**規則**:`genIndex`、`genTestdata`、`build` 以 `getOptReader(<標籤>, opt)` 取得 `rd`,選項經 `rd(key, 預設, 檢查, 描述, 預設描述)` 讀取(寬鬆:無效即用預設,`opt.debug === true` 時警告);寫入目標類之鍵走 `rd.strictPath`(R-05);不直接解構 `opt`、不以 `||`／`??` 補預設.對外之預設值、簽章與一般輸入之行為不變.`build` 之 `params` 選填鍵(`tableNameCht`、`tableNameEng`、`parser`、`funNew`、`ext`)同為寬鬆:未給與無效(含空字串、空物件)皆用預設,JSDoc 寫「未給或不是…時」,不只寫「未給時」.
 
-**站點全集**(盤點指令:`git grep -nE 'getOptReader\(' -- src` 命中 3 行(各檔 1 行),且 `git grep -nE '\} = opt\b|\bopt\.[A-Za-z]+ *(\?\?|\|\||===|!==)|get\(opt,' -- src` 命中 0 行;於 2026-12-24 實跑:3 行與 0 行)
-- `src/genIndex.mjs:126`、`src/genTestdata.mjs:66`、`src/build.mjs:126`:3 站,均已套.
+**站點全集**(盤點指令:`git grep -nE 'getOptReader\(' -- src` 命中 3 行(各檔 1 行),且 `git grep -nE '\} = opt\b|\bopt\.[A-Za-z]+ *(\?\?|\|\||===|!==)|get\(opt,' -- src` 命中 0 行;於 2026-12-28 實跑:3 行與 0 行)
+- `src/genIndex.mjs:146`、`src/genTestdata.mjs:67`、`src/build.mjs:126`:3 站,均已套.
 
-**判準**:兩條指令之命中數如上;I60–I61、T40–T41、U30–U33 皆綠.
+**判準**:兩條指令之命中數如上;I60–I61、T40–T41、U27–U28、U30–U33 皆綠.
 
-**測試對照**:`unit-genIndexGuard` I60–I61;`unit-genTestdataTarget` T40–T41;`unit-buildGuard` U30–U33.
+**測試對照**:`unit-genIndexGuard` I60–I61;`unit-genTestdataTarget` T40–T41;`unit-buildGuard` U27–U28(`params` 之選填鍵)、U30–U33.
 
 ## R-07 `getItemsFail` 只認 `ok === 1` 且筆數須與輸入相符
 
@@ -119,7 +121,7 @@
 
 **why**:w-orm 系列規格 T2 定逐筆函數恆回傳與輸入等長之陣列,T4 定 `ok` 只有 1 與 0.不合者無法確認已寫入,只看 `ok === 0` 時會把空回傳、缺筆、`ok: false` 當成全部成功.以標籤判定陣列時,筆數由該物件之 `length`(或其 getter)決定,為 0 即得 0 筆失敗.
 
-**站點全集**(盤點指令:`git grep -nE '^[^*]*getItemsFail\(' -- src`,於 2026-12-24 實跑:2 行命中 `src/build.mjs:235` 呼叫、`src/getItemsFail.mjs:56` 定義;`git grep -nE '^[^/*]*(isarr\(|Array\.isArray\()' -- src`,同日實跑:5 行命中——`Array.isArray` 為 `src/build.mjs:207`、`src/getItemsFail.mjs:63`、`:68`,`isarr` 為 `src/build.mjs:210`、`src/getItemsFail.mjs:64`)
+**站點全集**(盤點指令:`git grep -nE '^[^*]*getItemsFail\(' -- src`,於 2026-12-28 實跑:2 行命中 `src/build.mjs:232` 呼叫、`src/getItemsFail.mjs:56` 定義;`git grep -nE '^[^/*]*(isarr\(|Array\.isArray\()' -- src`,同日實跑:5 行命中——`Array.isArray` 為 `src/build.mjs:204`、`src/getItemsFail.mjs:63`、`:68`,`isarr` 為 `src/build.mjs:207`、`src/getItemsFail.mjs:64`)
 - 呼叫端 1 站,傳入呼叫 `save` 前所取之各筆(R-08 第 4 點),已套.
 - 判定陣列 3 站皆為 `Array.isArray`;`isarr` 2 站皆只在已知不是陣列時使用,已套.
 
@@ -132,18 +134,18 @@
 **規則**
 1. 檢查皆先於 `funTest`、`createStorage`、`save`,次序為:`wo` 為非空物件 → 含該資料表 → 該表有 `save` 函數 → `useCreateStorage` 為真者有 `createStorage` 函數;無效即 reject 固定訊息.
 2. `funTest` 拋錯或 reject:原值先經 `maskDiagErr`,訊息 `failed to run funTest of table[表]: 原訊息`、`cause`、`code` 皆取自遮罩後之結果.`code` 只帶非空字串,不從 `cause` 取,不轉換型別;原錯之訊息為空時依序改用 `code`(非空字串)與 `name`(非空字串且不為 `Error`);皆無者與拋出不是錯誤也不是字串之值者為 `unknown error`.
-3. `funTest` 須回傳(或 resolve)陣列或物件;`[]` 與 `{}` 為沒有測試資料,resolve `undefined` 且不呼叫 `createStorage`、`save`.是否為陣列以 `Array.isArray` 判定,偽造陣列標籤之物件為單一物件(R-07 第 6 點);單一物件是否為空以 `iseobj` 判定,不用 `size`(有值為 0 之 `length` 欄時得 0).
+3. `funTest` 之回傳一律 `await`,不先以 `ispm` 判定(`ispm` 只認標籤為 Promise 者與具 `then` 方法之函數;具 `then` 方法之一般物件或類別實例不等待時,該物件本身會被當成一筆資料寫入);其失敗同第 2 點.`funTest` 須回傳(或 resolve)陣列或物件;`[]` 與 `{}` 為沒有測試資料,resolve `undefined` 且不呼叫 `createStorage`、`save`.是否為陣列以 `Array.isArray` 判定,偽造陣列標籤之物件為單一物件(R-07 第 6 點);單一物件是否為空以 `iseobj` 判定,不用 `size`(有值為 0 之 `length` 欄時得 0).
 4. 寫入結果經 `getItemsFail`(R-07)判定.應有之各筆於呼叫 `save` 前取淺複本(陣列依 `length` 逐一取出,不用展開或 `slice`:兩者分別依陣列之迭代器與 `constructor`,被覆寫時所得筆數可能少於實際),`save` 收到者與 resolve 者仍為 `funTest` 之原參照.`save`、`createStorage` 本身之 reject 原錯外拋.
-5. 有失敗者 reject,清單為有效之 JSON,每筆為 `{ k, id, err }`,至多 10 筆,逾者接 `, ... (總數 in total)`.`id` 與 `err` 先逐值遮罩再序列化,不得對序列化後之文字遮罩:`err` 經 `maskDiagText`;`id` 取其 JSON 資料後經 `maskDiagCopy`(以鍵名判定之遮罩有效),`bigint` 轉為字串,無法序列化者(循環、`toJSON` 拋錯等)該筆不列 `id`,不改拋原生錯誤,不帶出其所拋之文字.`id` 與 `err` 各至多 1000 字元,逾者各自截短.`err` 內之多層 JSON(JSON 內又含經跳脫之 JSON)由 `maskDiagText` 整段遮罩各層之密碼(wsemi 1.9.126 起;含引號、反斜線之密碼亦同),本套件不另寫遮罩.
+5. 有失敗者 reject,清單為有效之 JSON,每筆為 `{ k, id, err }`,至多 10 筆,逾者接 `, ... (總數 in total)`.`id` 與 `err` 先逐值遮罩再序列化,不得對序列化後之文字遮罩:`err` 經 `maskDiagText`;`id` 取其 JSON 資料後經 `maskDiagCopy`(以鍵名判定之遮罩有效),`bigint` 轉為字串,無法序列化者(循環、`toJSON` 拋錯等)該筆不列 `id`,不改拋原生錯誤,不帶出其所拋之文字.`id` 與 `err` 各至多保留 1000 字元,逾者各自截短後另接 `...`(同 wsemi `strTruncate`、`maskDiagText` 之 `maxLen`,不含 `...`;公開文件照此寫明).`err` 內之多層 JSON(JSON 內又含經跳脫之 JSON)由 `maskDiagText` 整段遮罩各層之密碼(wsemi 1.9.126 起;含引號、反斜線之密碼亦同),本套件不另寫遮罩.
 6. 不輸出 console:`wo` 可能含連線資訊,錯誤已由 reject 表達.
 
 **why**:逐一對應之舊行為——缺 `save` 時為原生 `TypeError` 且 `funTest` 已執行;錯誤只剩文字;漏寫 `return` 靜默不寫入而回報成功;沒有該表時把含連線帳密之 `wo` 印出.遮罩之樣式看引號與跳脫,對序列化後之文字遮罩時遮不到巢狀 JSON 與含引號之密碼,未閉合之引號會吞掉其後各筆,過長之一筆使後面各筆與結尾被截去.`save` 逐筆取出傳入之陣列時,事後才取之筆數為 0 而當成全部成功.各位址皆連線失敗之錯誤,訊息為空而原因只在 `code`.
 
-**站點全集**(盤點指令:`git grep -nE '^[^*]*(throw |maskDiag(Err|Text|Copy)\()' -- src/build.mjs`,於 2026-12-24 實跑:13 行命中——`build` 之參數檢查 3、`funTestAndSave` 之檢查 4、`funTest` 之錯誤 1 與回傳 1、寫入結果 1、遮罩 3(`:36` 原錯、`:64` `id`、`:75` `err`);`git grep -nE '^[^/*]*console\.' -- src/build.mjs` 命中 0 行)
+**站點全集**(盤點指令:`git grep -nE '^[^*]*(throw |maskDiag(Err|Text|Copy)\()' -- src/build.mjs`,於 2026-12-28 實跑:13 行命中——`build` 之參數檢查 3、`funTestAndSave` 之檢查 4、`funTest` 之錯誤 1 與回傳 1、寫入結果 1、遮罩 3(`:36` 原錯、`:64` `id`、`:75` `err`);`git grep -nE '^[^/*]*console\.' -- src/build.mjs` 命中 0 行;`git grep -nE '\bispm\(|await ' -- src`,同日實跑:7 行命中,皆為 `await`——`src/build.mjs` 之 `:197` `funTest`、`:221` `createStorage`、`:229` `save`,`src/genTestdata.mjs` 之 `:28`、`:80`(模型)與 `:88`、`:95`(逐表寫入);`ispm` 0 處)
 
 **判準**:兩條指令之命中數如上;S10–S54、B01–B09 皆綠.
 
-**測試對照**:`unit-funTestAndSave` S10–S15(檢查)、S20–S26(`funTest` 之錯誤,S25、S26 為空訊息之改用)、S30–S34(回傳)、S40–S49(寫入結果,S46–S48 為 `save` 改動傳入者,S49 為陣列之迭代器或 `constructor` 被覆寫者)、S50–S54(清單之遮罩、截短與 `id`);`unit-build` B01–B09.
+**測試對照**:`unit-funTestAndSave` S10–S15(檢查)、S20–S26(`funTest` 之錯誤,S25、S26 為空訊息之改用)、S30–S34(回傳)、S35–S38(具 `then` 方法之物件:成功、失敗、resolve 無效值,以及含 `then` 欄而其值不是函數之資料)、S40–S49(寫入結果,S46–S48 為 `save` 改動傳入者,S49 為陣列之迭代器或 `constructor` 被覆寫者)、S50–S54(清單之遮罩、截短與 `id`);`unit-build` B01–B09.
 
 ## R-09 `genTestdata` 之等待與 `ds` 檢查
 
@@ -154,7 +156,7 @@
 
 **why**:不等待時,模型檔產生失敗仍回報成功並已寫入資料,且留下未處理之 rejection;`ds` 不是物件時沒有鍵可列舉,什麼都沒寫而回報成功.
 
-**站點全集**(盤點指令:`git grep -nE '^[^/*]*genModels(ByTabs)?\(' -- src`,於 2026-12-24 實跑:3 行命中 `src/genTestdata.mjs` 之 `:12` 定義、`:27` 與 `:79` 呼叫;兩處呼叫皆須有 `await`)
+**站點全集**(盤點指令:`git grep -nE '^[^/*]*genModels(ByTabs)?\(' -- src`,於 2026-12-28 實跑:3 行命中 `src/genTestdata.mjs` 之 `:13` 定義、`:28` 與 `:80` 呼叫;兩處呼叫皆須有 `await`)
 
 **判準**:指令命中如上且呼叫皆有 `await`;T01–T02、T50–T55 皆綠.
 
@@ -166,8 +168,24 @@
 
 **why**:路徑字串之 `.` 會被當成層級,`kpHead`、`kpType` 靜默缺該欄,或取到另一欄之巢狀值;`genTestdata` 靜默略過該表.
 
-**站點全集**(盤點指令:`git grep -nE 'get\([^,()]+, \[' -- src`,於 2026-12-24 實跑:6 行命中——`src/build.mjs` 四、`src/genTestdata.mjs` 一、`src/getItemsFail.mjs` 一;`git grep -nE 'get\([^)]*`' -- src` 命中 0 行)
+**站點全集**(盤點指令:`git grep -nE 'get\([^,()]+, \[' -- src`,於 2026-12-28 實跑:6 行命中——`src/build.mjs` 四、`src/genTestdata.mjs` 一、`src/getItemsFail.mjs` 一;`git grep -nE 'get\([^)]*`' -- src` 命中 0 行)
 
 **判準**:兩條指令之命中數如上;U24、U25、T54 皆綠.
 
 **測試對照**:`unit-buildGuard` U24、U25(取不到者不列入);`unit-genTestdataModels` T54.
+
+## R-11 以外來之鍵名寫入普通物件時須成為自有鍵
+
+**規則**
+1. 欄名與資料表名由使用端決定,`__proto__` 亦為合法名稱;以其為鍵寫入普通物件時用 wsemi `setOwnKey(o, k, v)`,不寫 `o[k] = v`.回傳物件仍為一般物件(不改為無原型之物件),名稱不拒收.
+2. `genIndex` 之產出檔不匯入 wsemi:表名含 `__proto__` 時,寫入 `ds` 之該列用 `Object.defineProperty`(可寫、可列舉、可設定),其他情形維持 `ds[k] = …`,使一般輸入之產出逐字元不變.
+
+**why**:一般指派 `o['__proto__'] = v` 改到該物件之原型而不產生自有鍵:`ds` 缺該表,`genTestdata` 不寫入該表而仍完成;`kpHead`、`kpType` 與傳入 `genModelsByTabs` 之各表設定缺該鍵.
+
+**站點全集**(盤點指令:`git grep -nE '^[^/*]*(setOwnKey\(|defineProperty\(|\[[A-Za-z_$][A-Za-z0-9_.$]*\] *=([^=]|$))' -- src`,於 2026-12-28 實跑:5 行命中——`src/build.mjs:247` `kpHead`、`:251` `kpType`、`src/genTestdata.mjs:23` `tabs`,以及 `src/genIndex.mjs:97`、`:99` 產出碼之兩種寫法)
+- 寫入 4 站(`ds`、`kpHead`、`kpType`、`tabs`),均已套;`:99` 之一般指派只在表名不含 `__proto__` 時產出.
+- 刻意不改:`wo` 是否含該表以 wsemi `haskey`(`in`)判定,`wo` 沒有名為 `__proto__` 之表時,reject 之訊息為缺 `save` 函數而不是沒有該表;結果同為 reject,不另處理.
+
+**判準**:指令命中如上,新增之站點不得為 `:99` 以外之一般指派;I06、T56、U26 皆綠.
+
+**測試對照**:`unit-genIndexGuard` I06(實際匯入產出檔並寫入);`unit-genTestdataModels` T56;`unit-buildGuard` U26.

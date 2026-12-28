@@ -352,6 +352,71 @@ describe(`funTestAndSave`, function() {
             assert.deepEqual(calls, ['funTest', 'save'])
         })
 
+        //Later, 具then方法而不是Promise者(例如查詢建構器)
+        class Later {
+            constructor(run) {
+                this.run = run
+            }
+
+            then(resolve, reject) {
+                this.run(resolve, reject)
+            }
+        }
+        let laters = [
+            ['一般物件', (run) => ({ then: run })],
+            ['類別實例', (run) => new Later(run)],
+            ['函數', (run) => Object.assign(() => {}, { then: run })],
+        ]
+
+        for (let [title, gen] of laters) {
+            it(`S35 funTest回傳具then方法之${title}時等待其完成, save收到所resolve之資料`, async function() {
+                //S3: 須回傳(或resolve)資料; 不等待時該物件本身被當成一筆資料寫入
+                let data = two()
+                let saved = []
+                let { d, wo, calls } = genCase(() => gen((resolve) => setImmediate(() => resolve(data))), (rs) => {
+                    saved.push(rs)
+                    return [okSave, okSave]
+                })
+                let r = await d.funTestAndSave(wo)
+                assert.equal(r === data, true)
+                assert.equal(saved.length, 1)
+                assert.equal(saved[0] === data, true)
+                assert.deepEqual(calls, ['funTest', 'save'])
+            })
+
+            it(`S36 funTest回傳具then方法之${title}而其失敗時, 同reject之處置, 不寫入`, async function() {
+                //S2: 訊息帶資料表名, code帶出, 憑證已遮罩
+                let e = Object.assign(new Error(`connect ${URL_CRED} failed`), { code: 'EX' })
+                let { d, wo, calls } = genCase(() => gen((resolve, reject) => reject(e)), () => [okSave])
+                let { err } = await getErr(() => d.funTestAndSave(wo))
+                assert.equal(err.message, 'failed to run funTest of table[t]: connect mongodb://***@h/db failed')
+                assert.equal(err.code, 'EX')
+                assert.deepEqual(calls, ['funTest'])
+            })
+        }
+
+        for (let v of [undefined, 5]) {
+            it(`S37 funTest回傳具then方法之物件而其resolve ${v}時reject固定訊息, 不寫入`, async function() {
+                //S3: 檢查者為所resolve之值, 不為該物件
+                let { d, wo, calls } = genCase(() => ({ then: (resolve) => resolve(v) }), () => [okSave])
+                let { err } = await getErr(() => d.funTestAndSave(wo))
+                assert.equal(err.message, 'invalid return value of funTest of table[t]: must be an array or an object')
+                assert.deepEqual(calls, ['funTest'])
+            })
+        }
+
+        it(`S38 funTest回傳含then欄(值不是函數)之單一物件時照常寫入`, async function() {
+            //S3: then不是函數者為一般資料
+            let row = { id: 'a', then: '2026' }
+            let saved = []
+            let { d, wo } = genCase(() => row, (rs) => {
+                saved.push(rs)
+                return [okSave]
+            })
+            assert.equal(await d.funTestAndSave(wo), row)
+            assert.deepEqual(saved, [{ id: 'a', then: '2026' }])
+        })
+
     })
 
     describe(`S4 寫入結果`, function() {
@@ -524,7 +589,7 @@ describe(`funTestAndSave`, function() {
         })
 
         it(`S52 單筆之err過長時只截短該筆, 其他筆與總筆數不變`, async function() {
-            //S5: 各筆之err至多1000字元; 恰為上限者不截短
+            //S5: 各筆之err至多保留1000字元, 逾者截短後另接...; 恰為上限者不截短
             let data = Array.from({ length: 11 }, (_, i) => ({ id: `id${i}` }))
             let texts = data.map((_, i) => (i === 0 ? 'x'.repeat(30000) : (i === 1 ? 'y'.repeat(1000) : (i === 2 ? 'z'.repeat(1001) : `E${i}`))))
             let r = await getList(data, texts.map((err) => ({ ok: 0, err })))
