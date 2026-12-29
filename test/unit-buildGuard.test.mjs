@@ -83,6 +83,25 @@ describe(`build guard`, function() {
             assert.strict.deepStrictEqual(msgs, [])
         })
 
+        it(`U12 params之必要鍵無效而拋錯時不輸出opt之警告, 其後有效之呼叫照常警告`, function() {
+            //R-06: 必要參數先判, 警告後出; 警告同tag、同鍵每行程只一次, 失敗之呼叫不可先用掉
+            getOptReader.resetWarned()
+            let msgs = []
+            let opt = { useCreateStorage: 'x', debug: true, funLog: (msg) => msgs.push(msg) }
+            for (let [params, msg] of [
+                [{ settings }, 'invalid params.keyTable: must be a non-empty string'],
+                [{ keyTable: 'tests' }, 'invalid params.settings: must be a non-empty object'],
+            ]) {
+                assert.throws(() => build(params, opt), (err) => {
+                    assert.strict.equal(err.message, msg)
+                    return true
+                })
+                assert.strict.deepStrictEqual(msgs, [])
+            }
+            build({ keyTable: 'tests', settings }, opt)
+            assert.strict.equal(msgs.length, 1)
+        })
+
     })
 
     describe(`B2 一般物件與keyTable、settings之訊息`, function() {

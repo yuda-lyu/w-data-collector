@@ -206,7 +206,7 @@ describe(`genIndexGuard`, function() {
                 let exp = expText(names.map((v) => `import ${v} from './tables/${v}.mjs'`), names, rel(fd, fpBuildReal), useCreateStorage)
                 let line = `    ds[k] = build(cs[k], { useCreateStorage: ${useCreateStorage} })\n`
                 assert.ok(exp.includes(line))
-                exp = exp.replace(line, `    Object.defineProperty(ds, k, { value: build(cs[k], { useCreateStorage: ${useCreateStorage} }), writable: true, enumerable: true, configurable: true })\n`)
+                exp = exp.replace(line, `    ds = { ...ds, [k]: build(cs[k], { useCreateStorage: ${useCreateStorage} }) }\n`)
                 assert.strict.equal(fs.readFileSync(`${fd}/index.mjs`, 'utf8'), exp)
                 let ds = await load(`${fd}/index.mjs`)
                 assert.strict.deepStrictEqual(Object.keys(ds), names)
@@ -216,6 +216,32 @@ describe(`genIndexGuard`, function() {
                     assert.strict.equal(d.value.keyTable, k)
                     assert.strict.deepStrictEqual([d.writable, d.enumerable, d.configurable], [true, true, true])
                 }
+            })
+        }
+
+        for (let withProto of [false, true]) {
+            it(`I07 資料表名稱為全域物件之名稱${withProto ? '且另有名稱為__proto__之資料表' : ''}時, 除保留字外皆可實際載入, 各表皆成為ds之自有鍵`, async function() {
+                //R-02、R-11: 全域物件之名稱為合法之表名, 產出檔不得依賴可能被表名遮蔽之全域名稱; 逐一產出並匯入
+                let names = Object.getOwnPropertyNames(globalThis).filter((v) => /^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u.test(v) && !BANNED.includes(v))
+                for (let n of ['Object', 'Reflect', 'Symbol', 'globalThis', 'undefined', 'NaN', 'Infinity']) {
+                    assert.ok(names.includes(n), n)
+                }
+                let fd = mk('i07')
+                let bads = []
+                for (let [i, n] of names.entries()) {
+                    let ns = withProto ? [n, '__proto__'] : [n]
+                    ns.forEach((v) => put(`${fd}/${i}/tables`, `${v}.mjs`))
+                    run(`${fd}/${i}/tables`, `${fd}/${i}`, { fpBuild: rel(`${fd}/${i}`, fpBuildReal) })
+                    try {
+                        let ds = await load(`${fd}/${i}/index.mjs`)
+                        assert.strict.deepStrictEqual(Object.keys(ds).sort(), [...ns].sort())
+                        assert.strict.deepStrictEqual(ns.map((v) => Object.getOwnPropertyDescriptor(ds, v).value.keyTable), ns)
+                    }
+                    catch (err) {
+                        bads.push(`${n}: ${err.message}`)
+                    }
+                }
+                assert.strict.deepStrictEqual(bads, [])
             })
         }
 
@@ -370,6 +396,62 @@ describe(`genIndexGuard`, function() {
             finally {
                 fs.rmdirSync(`${fd}/link`) //只拆連結
             }
+        })
+
+        for (let [a, b] of [['real', 'real'], ['real', 'link'], ['link', 'real'], ['link', 'link']]) {
+            it(`I18 檔案之實際位置無法取得時, fdSrc為${a}而fdIndex為${b}(link為指向real之目錄連結)仍認得前次之產出檔, 重跑之產出與前次相同`, function() {
+                //D1: 退回比對時兩邊皆取其資料夾之實際位置再接檔名, 同一資料夾之兩種寫法須視為同一檔
+                let fd = mk('i18')
+                put(`${fd}/real`, 'users.mjs')
+                put(`${fd}/real`, 'items.mjs')
+                fs.symlinkSync(path.resolve(`${fd}/real`), path.resolve(`${fd}/link`), 'junction')
+                let native = fs.realpathSync.native
+                let n = 0
+                try {
+                    run(`${fd}/real`, `${fd}/real`)
+                    fs.realpathSync.native = (p, ...x) => {
+                        if (String(p).endsWith('.mjs')) {
+                            n++
+                            throw Object.assign(new Error('EACCES: simulated'), { code: 'EACCES' })
+                        }
+                        return native(p, ...x)
+                    }
+                    run(`${fd}/${a}`, `${fd}/${b}`)
+                }
+                finally {
+                    fs.realpathSync.native = native
+                    fs.rmdirSync(`${fd}/link`) //只拆連結
+                }
+                assert.ok(n >= 4, 'simulated error must be reached for index and every listed file')
+                let t = fs.readFileSync(`${fd}/real/index.mjs`, 'utf8')
+                assert.strict.equal(t, expText(['import items from \'./items.mjs\'', 'import users from \'./users.mjs\''], ['items', 'users'], 'w-data-collector/src/build.mjs', false))
+            })
+        }
+
+        it(`I19 fdIndex之資料夾與檔案之實際位置皆無法取得時, 產出檔取絕對路徑比對, 各資料表照常列入`, function() {
+            //D1: 兩者皆取不到時不拋錯, 亦不誤排除同名之資料表
+            let fd = mk('i19')
+            put(`${fd}/tables`, 'users.mjs')
+            put(`${fd}/tables`, 'index.mjs')
+            fs.mkdirSync(`${fd}/idx`)
+            let native = fs.realpathSync.native
+            let n = 0
+            fs.realpathSync.native = (p, ...x) => {
+                if (String(p).endsWith('.mjs') || String(p).endsWith('idx')) {
+                    n++
+                    throw Object.assign(new Error('EACCES: simulated'), { code: 'EACCES' })
+                }
+                return native(p, ...x)
+            }
+            try {
+                run(`${fd}/tables`, `${fd}/idx`)
+            }
+            finally {
+                fs.realpathSync.native = native
+            }
+            assert.ok(n >= 3, 'simulated error must be reached for index and every listed file')
+            let t = fs.readFileSync(`${fd}/idx/index.mjs`, 'utf8')
+            assert.strict.equal(t, expText(['import index from \'./../tables/index.mjs\'', 'import users from \'./../tables/users.mjs\''], ['index', 'users'], 'w-data-collector/src/build.mjs', false))
         })
 
     })
@@ -1115,6 +1197,23 @@ describe(`genIndexGuard`, function() {
                 ['w-data-collector genIndex', 'invalid', 'useCreateStorage'],
             ])
             assert.ok(fs.readFileSync(`${fd}/index.mjs`, 'utf8').includes('import build from \'w-data-collector/src/build.mjs\''))
+        })
+
+        it(`I64 fnIndex無效而拋錯時不輸出其他鍵之警告, 其後有效之呼叫照常警告`, function() {
+            //R-06: 給了而無效即拒之鍵先判, 警告後出; 警告同tag、同鍵每行程只一次, 失敗之呼叫不可先用掉
+            getOptReader.resetWarned()
+            let fd = mk('i64')
+            put(`${fd}/tables`, 'users.mjs')
+            let msgs = []
+            let funLog = (msg) => msgs.push(msg)
+            let bads = { fpBuild: 123, useCreateStorage: 'x', debug: true, funLog }
+            for (let opt of [{ ...bads, fnIndex: '' }, { ...bads, fnIndex: '../x.mjs' }]) {
+                let err = rejected(() => genIndex(`${fd}/tables`, fd, opt))
+                assert.ok(err.message.startsWith('invalid opt.fnIndex: '), err.message)
+                assert.strict.deepStrictEqual(msgs, [])
+            }
+            run(`${fd}/tables`, fd, bads)
+            assert.strict.equal(msgs.length, 2)
         })
 
     })

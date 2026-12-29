@@ -105,19 +105,33 @@ console.log(saved)
 
 ### 寫入結果與重試
 - 寫入是否成功以 ORM 之逐筆回傳判定:`save` 須回傳與輸入等長之陣列,每筆附 `ok: 1`;缺漏或形狀不對者無法確認已寫入,`funTestAndSave` 與 `genTestdata` 即 reject 並列出未確認之筆。
+- `genTestdata` 於產生模型檔與寫入任一表之前先檢查 `wo`:`ds` 內有 `funTest` 之每一張表都須在 `wo` 內且有 `save` 函數(產出檔之 `useCreateStorage` 為 `true` 者另須有 `createStorage` 函數),任一表不符即 reject 而整批不寫入;沒有 `funTest` 之表不須在 `wo` 內。`ds` 內之 `funTestAndSave` 為自製者(不是由 `build` 產生)不先檢查,於輪到該表時由其自行判定。
 - `genTestdata` 依 `ds` 之鍵序逐表寫入,任一表失敗即停止:先前之資料表已寫入而不回滾,其後之資料表不寫入。
 - 失敗後之重試:`funTest` 每次產生相同主鍵者可直接重試(依主鍵覆寫);每次產生新主鍵者重試會多出資料列,須先清空已寫入之資料表。`save` 整批 reject 或回傳缺漏時,可能已有部分或全部寫入,須重新讀取才能確認。
 - 失敗訊息內之憑證以 `***` 取代(含 ORM 之 `err` 為多層 JSON 文字時內層之密碼);憑證依鍵名與常見寫法辨識,其他寫法者不保證遮蔽。
 - 不處理同時執行:兩個 `genTestdata` 同時對同一資料庫執行時不互斥,由使用端避免。
 
 ## Breaking changes
+以下自晚於 1.0.117 之版本起:
+
+| 項目 | Before | Now | What to do |
+| --- | --- | --- | --- |
+| `genTestdata`:`wo` 不符(不是物件、缺某張有 `funTest` 之表,或該表缺 `save` 等函數) | 輪到該表時才 reject:`opt.genModelsByTabs` 已執行,排在前面之表已寫入 | 於產生模型檔與寫入任一表之前檢查全部待寫入之表,任一表不符即 reject(訊息不變)而整批不寫入 | `wo` 備齊 `ds` 內每一張有 `funTest` 之表;只要寫入部分表者,改傳只含這些表之 `ds` |
+| `genTestdata`:`wo` 與 `opt.genModelsByTabs` 皆無效 | reject 後者之訊息 | reject `wo` 之訊息 | 比對訊息者改字 |
+| `genIndex`:含名稱為 `__proto__` 之資料表時之產出檔 | 以 `Object.defineProperty` 寫入各鍵;另有名稱為 `Object` 之資料表時產出檔無法載入 | 寫入各鍵之該列改為 `ds = { ...ds, [k]: … }`,與名稱為全域物件之名稱者並存時亦可載入;其他產出檔逐字元相同 | 兩表並存者重新產生 `index.mjs` |
+
+另修正:
+
+- `genIndex`:`fdSrc` 與 `fdIndex` 指同一資料夾而 `fdIndex` 為目錄連結,且作業系統不允許取得檔案之實際位置時,前次之產出檔被當成資料表而匯入自身。
+- `genIndex`、`build`、`genTestdata`:`opt.debug` 為 `true` 時,因必要參數或 `opt.fnIndex`、`opt.fdModels` 無效而拋錯之呼叫,不再先輸出其他選項之警告(同一警告每行程只輸出一次,原本會使其後有效之呼叫不再警告)。
+
 以下自晚於 1.0.116 之版本起:
 
 | 項目 | Before | Now | What to do |
 | --- | --- | --- | --- |
 | `funTestAndSave`:`funTest` 回傳具 `then` 方法而不是 Promise 之物件(如查詢建構器) | 不等待,該物件本身被當成一筆資料交給 `save` | 等待其完成,以所 resolve 之陣列或物件寫入;其失敗時同 `funTest` reject 之處置 | 無;已自行 `await` 後才回傳者不受影響 |
 | `genIndex`:`fdSrc` 本身為目錄連結 | 拋 `invalid fd: must be an existing folder` | 照常列舉所指之資料夾,產出檔與給實際位置者相同 | 以拋錯擋下目錄連結者改為自行檢查 |
-| `genIndex`:資料表名稱為 `__proto__` | 產出之 `ds` 沒有該鍵,`genTestdata` 不寫入該表而仍完成 | 成為 `ds` 之鍵並照常寫入;只有含此名稱之產出檔改以 `Object.defineProperty` 寫入各鍵,其他產出檔逐字元相同 | 重新產生 `index.mjs` |
+| `genIndex`:資料表名稱為 `__proto__` | 產出之 `ds` 沒有該鍵,`genTestdata` 不寫入該表而仍完成 | 成為 `ds` 之鍵並照常寫入;只有含此名稱之產出檔改以 `Object.defineProperty` 寫入各鍵(晚於 1.0.117 之版本起改用另一種寫法,見上表),其他產出檔逐字元相同 | 重新產生 `index.mjs` |
 | `build`、`genTestdata`:欄名或資料表鍵名為 `__proto__` | `build` 之 `kpHead`、`kpType` 缺該欄;傳入 `opt.genModelsByTabs` 之各表設定缺該表 | 皆含該鍵 | 無 |
 | `genIndex`:分隔字元為 `/` 之平台(如 Linux、macOS)上,路徑內之名稱含反斜線 | 反斜線寫為 `/`,匯入路徑指到別處 | 寫為 `%5C` | 重新產生 `index.mjs`;路徑不含反斜線者逐字元相同 |
 

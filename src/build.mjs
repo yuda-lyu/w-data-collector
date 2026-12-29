@@ -21,6 +21,7 @@ import maskDiagCopy from 'wsemi/src/maskDiagCopy.mjs'
 import maskDiagErr from 'wsemi/src/maskDiagErr.mjs'
 import maskDiagText from 'wsemi/src/maskDiagText.mjs'
 import getItemsFail from './getItemsFail.mjs'
+import KEY_CHK_WO from './_keyChkWo.mjs'
 
 
 //N_SHOW, 寫入失敗之訊息至多列出之筆數
@@ -122,12 +123,6 @@ function build(params, opt = {}) {
         throw new Error('invalid params: must be a readable object')
     }
 
-    //rd
-    let rd = getOptReader('w-data-collector build', opt)
-
-    //useCreateStorage
-    let useCreateStorage = rd('useCreateStorage', false, isbol, 'a boolean', 'false') //儲存至關聯資料庫例如mssql時需要createStorage
-
     //params
     let { keyTable, tableNameCht, tableNameEng, settings, parser, funNew, funTest, ext } = params
 
@@ -151,6 +146,12 @@ function build(params, opt = {}) {
         throw new Error('invalid params.settings: must be a non-empty object')
     }
 
+    //rd, 於必要參數檢查後才讀, 無效鍵之警告只在不拋錯時輸出(警告每行程只一次, 不可由失敗之呼叫先用掉)
+    let rd = getOptReader('w-data-collector build', opt)
+
+    //useCreateStorage
+    let useCreateStorage = rd('useCreateStorage', false, isbol, 'a boolean', 'false') //儲存至關聯資料庫例如mssql時需要createStorage
+
     //check ext
     if (!iseobj(ext)) {
         ext = null
@@ -169,9 +170,11 @@ function build(params, opt = {}) {
     //funTestAndSave
     let funTestAndSave = null
     if (isfun(funTest)) {
-        funTestAndSave = async(wo) => {
 
-            //check, 全部檢查先於funTest、createStorage與save, 無效時不留副作用; wo可能含連線資訊, 不輸出
+        //chkWo, 檢查wo是否具備寫入本表所需之介面, 不符即拋錯; wo可能含連線資訊, 不輸出
+        let chkWo = (wo) => {
+
+            //check
             if (!iseobj(wo)) {
                 throw new Error('invalid wo: must be a non-empty object')
             }
@@ -190,6 +193,13 @@ function build(params, opt = {}) {
             if (useCreateStorage && !isfun(get(wo, [keyTable, 'createStorage']))) {
                 throw new Error(`invalid wo[${keyTable}].createStorage: must be a function`)
             }
+
+        }
+
+        funTestAndSave = async(wo) => {
+
+            //chkWo, 全部檢查先於funTest、createStorage與save, 無效時不留副作用
+            chkWo(wo)
 
             //rs
             let rs = null
@@ -236,6 +246,9 @@ function build(params, opt = {}) {
 
             return rs
         }
+
+        //KEY_CHK_WO, 附上chkWo供genTestdata於寫入任一表之前先檢查全部資料表(不可列舉)
+        Object.defineProperty(funTestAndSave, KEY_CHK_WO, { value: chkWo })
     }
 
     //kpHead, kpType, 欄名可含點(例如PM2.5), 以陣列路徑取值; 欄名可為__proto__, 以setOwnKey寫入(一般指派不會成為鍵)
