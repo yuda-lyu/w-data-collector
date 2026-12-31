@@ -9,6 +9,7 @@ import chkFsResult from 'wsemi/src/chkFsResult.mjs'
 import cvJsStr from 'wsemi/src/cvJsStr.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import fsRealPath from 'wsemi/src/fsRealPath.mjs'
+import fsIsFile from 'wsemi/src/fsIsFile.mjs'
 import fsIsFolder from 'wsemi/src/fsIsFolder.mjs'
 import fsTreeFolder from 'wsemi/src/fsTreeFolder.mjs'
 import fsWriteTextAtomic from 'wsemi/src/fsWriteTextAtomic.mjs'
@@ -72,7 +73,7 @@ function getRealFds(fd1, fd2) {
 
 //getSrc, 取由fdIndex至資料表定義檔fp之匯入路徑, 由兩者所在資料夾之實際位置算起(fdIndex或fdSrc為目錄連結時, 依原寫法算出者於載入時指到別處)
 //ES模組之匯入路徑依網址規則解析, 路徑內之%、#、?原樣寫入時會指到別的檔或被當成片段與查詢, 故須編碼; 其他字元(空白、中文等)載入時會自行處理, 照舊原樣
-//反斜線於Windows為分隔字元而改為/; 於分隔字元為/之平台可為名稱之一部分, 而網址規則視同/, 故亦須編碼
+//反斜線於Windows為分隔字元而改為/; 於分隔字元為/之平台可為名稱之一部分, 而ES模組之匯入路徑無法表示: 原樣寫入者視同/, 編碼為%5C者Node拒收
 function getSrc(fdIndex, fp) {
     let [fdFrom, fdTo] = getRealFds(fdIndex, path.dirname(fp))
     let src = path.relative(fdFrom, path.join(fdTo, path.basename(fp)))
@@ -83,7 +84,13 @@ function getSrc(fdIndex, fp) {
     }
 
     src = src.replaceAll(path.sep, '/')
-    src = src.replace(/[%#?\\]/g, (c) => encodeURIComponent(c))
+
+    //check, 改完分隔字元仍有反斜線者為名稱之一部分, 產出檔必無法載入該檔; 只看資料夾, 檔名含反斜線者由其後之表名檢查拒收(不是合法之識別字)
+    if (path.posix.dirname(src).includes('\\')) {
+        throw new Error('invalid fdSrc: must not require an import path with a folder name containing a backslash')
+    }
+
+    src = src.replace(/[%#?]/g, (c) => encodeURIComponent(c))
     return `./${src}`
 }
 
@@ -118,18 +125,20 @@ function genNames(ms) {
 /**
  * 由各資料表定義*.mjs檔產生資料表收集物件ds
  *
- * 僅列舉fdSrc下第1層之一般檔，且副檔名須為.mjs或.js(大小寫須相符)，子資料夾與其他檔(README.md、*.json等)不列入，本次之產出檔(以路徑比對)亦不列入。
+ * 僅列舉fdSrc下第1層之一般檔(含指向一般檔之連結)，且副檔名須為.mjs或.js(大小寫須相符)，子資料夾、非一般檔(具名管道、socket、所指之檔不存在之連結等)與其他檔(README.md、*.json等)不列入，本次之產出檔(以路徑比對)亦不列入。
  * 檔名去副檔名後即為資料表名稱(ds之鍵與import繫結名)，須為合法識別字、不為保留字(含build、cs、ds)且不重複(例如a.mjs與a.js並存)，否則拋錯且不寫檔，不自動改名；錯誤物件之code為'INVALID_TABLE_NAME'，names為不合法之檔名陣列(供定位，訊息不含檔名)。
- * 各資料表定義檔之匯入路徑為由fdIndex起之相對路徑，兩者皆以解析目錄連結後之位置計算(同Node載入ES模組之作法；fdSrc或fdIndex本身為目錄連結者亦同)，其內之%、#、?分別寫為%25、%23、%3F，分隔字元為/之平台上名稱內之反斜線寫為%5C(ES模組之匯入路徑依網址規則解析)，其他字元照舊；兩者之根不同(不同磁碟或網路分享)而無相對路徑時，拋錯invalid fdSrc: must be on the same drive or share as fdIndex且不寫檔。
+ * 各資料表定義檔之匯入路徑為由fdIndex起之相對路徑，兩者皆以解析目錄連結後之位置計算(同Node載入ES模組之作法；fdSrc或fdIndex本身為目錄連結者亦同)，其內之%、#、?分別寫為%25、%23、%3F(ES模組之匯入路徑依網址規則解析)，其他字元照舊；兩者之根不同(不同磁碟或網路分享)而無相對路徑時，拋錯invalid fdSrc: must be on the same drive or share as fdIndex且不寫檔；分隔字元為/之平台(如Linux、macOS)上，該路徑內之資料夾名稱含反斜線時，ES模組無法匯入，拋錯invalid fdSrc: must not require an import path with a folder name containing a backslash且不寫檔。
  * 產出檔以原子寫入(先寫同資料夾之暫存檔再改名取代)，寫入失敗即拋錯failed to write index file，原因為系統錯誤時其代碼(如EPERM)置於錯誤物件之code(產出檔之位置已有同名資料夾者為EISDIR)，成功後才輸出genIndex done。
  * fdSrc與fdIndex須為非空且非純空白之字串，無效即拋錯(如invalid fdSrc: must be a non-empty string)；fdIndex不是既有資料夾時拋錯invalid fdIndex: must be an existing folder，不自動建立；皆先於讀取資料表定義檔與任何寫入。opt給了而非一般物件(陣列、函數、類別實例等)亦拋錯(invalid opt: must be a readable object)。
  *
  * @param {String} fdSrc 輸入各資料表定義*.mjs檔案所在資料夾
  * @param {String} fdIndex 輸入產生index.mjs檔案需儲存至的資料夾，主要是跟各資料表定義*.mjs檔計算相對路徑供程式碼import用，須為已存在之資料夾
  * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {String} [opt.fpBuild='w-data-collector/src/build.mjs'] 輸入程式碼所需import之再處理資料表定義*.mjs檔的build函數，為匯入路徑本身，不另編碼其內之%、#、?，預設為'w-data-collector/src/build.mjs'
- * @param {String} [opt.fnIndex='index.mjs'] 輸入產生ds所需程式碼index.mjs檔案的名稱，預設為'index.mjs'，實際檔案儲存位置為fdIndex下fnIndex；給了須為單一檔名(不含路徑分隔字元，不為.或..，不含Windows檔名不允許之字元，尾端不為點或空白，非Windows保留名；各平台皆同)，無效即拋錯，不退回預設
+ * @param {String} [opt.fpBuild='w-data-collector/src/build.mjs'] 輸入程式碼所需import之再處理資料表定義*.mjs檔的build函數，為由產出檔起算之匯入路徑(相對路徑以產出檔所在之資料夾為基準，不是工作路徑)或套件路徑，原樣寫入而不另編碼其內之%、#、?，預設為'w-data-collector/src/build.mjs'
+ * @param {String} [opt.fnIndex='index.mjs'] 輸入產生ds所需程式碼index.mjs檔案的名稱，預設為'index.mjs'，實際檔案儲存位置為fdIndex下fnIndex；產出檔為ES模組，名稱須使Node視為ES模組，即副檔名為.mjs，或位於package.json之type為module之專案內而副檔名為.js；undefined與null視為未給而用預設，其他給了須為單一檔名(不含路徑分隔字元，不為.或..，不含Windows檔名不允許之字元，尾端不為點或空白，非Windows保留名；各平台皆同)，無效即拋錯，不退回預設
  * @param {Boolean} [opt.useCreateStorage=false] 輸入產生之程式碼是否於寫入前呼叫createStorage，儲存至關聯資料庫例如mssql時需要，預設為false
+ * @param {Boolean} [opt.debug=false] 輸入是否於fpBuild、useCreateStorage為非預期之輸入而改用預設時輸出警告布林值，須恰為true才生效，同一鍵於同一行程只警告一次，預設false
+ * @param {Function} [opt.funLog=console.warn] 輸入opt.debug為true時之警告輸出函數，預設console.warn
  * @example
  *
  * import genIndex from 'w-data-collector/src/genIndex.mjs'
@@ -169,12 +178,12 @@ function genIndex(fdSrc, fdIndex, opt = {}) {
     //fsTreeFolder, 各資料表定義檔平放於fdSrc下, 僅列舉第1層(wsemi 1.9.80起第2參數為opt, 未給levelLimit則窮舉全部層級)
     let fps = fsTreeFolder(getFdList(fdSrc), { levelLimit: 1 })
 
-    //ms, 僅取第1層之一般檔, 副檔名為.mjs或.js, 且非本次之產出檔
+    //ms, 僅取第1層之一般檔(跟隨連結), 副檔名為.mjs或.js, 且非本次之產出檔; 具名管道等非一般檔於匯入時會停住或失敗
     let ms = []
     for (let v of fps) {
         let ext = ['.mjs', '.js'].find((e) => v.name.endsWith(e))
         let fp = path.join(fdSrc, v.name) //由fdSrc之原寫法算起, 不用列舉所得之v.path: fdSrc為目錄連結時後者為實際位置, 與fdIndex混用會指到別處(見getRealFds)
-        if (v.isFolder || ext === undefined || canon(fp) === cpIndex) {
+        if (ext === undefined || !fsIsFile(fp, { followLink: true }) || canon(fp) === cpIndex) {
             continue
         }
         ms.push({

@@ -1,7 +1,7 @@
 import holeLabTabs from './tables/holeLabTabs.mjs'
 import holeLabTabsItems from './tables/holeLabTabsItems.mjs'
 import users from './tables/users.mjs'
-import build from './src/build.mjs'
+import build from '../../src/build.mjs'
 
 
 let cs = {

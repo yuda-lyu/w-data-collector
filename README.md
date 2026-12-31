@@ -23,9 +23,9 @@ An collector for data.
 
 | 名稱 | 參數 | 說明 |
 | --- | --- | --- |
-| WDataCollector.build | params, params.keyTable, params.settings, [params.tableNameCht], [params.tableNameEng], [params.parser], [params.funNew], [params.funTest], [params.ext], [opt], [opt.useCreateStorage] | 由資料表定義物件產生資料表收集物件之單一資料表項目 |
-| WDataCollector.genIndex | fdSrc, fdIndex, [opt], [opt.fpBuild], [opt.fnIndex], [opt.useCreateStorage] | 由各資料表定義*.mjs檔產生資料表收集物件ds |
-| WDataCollector.genTestdata | ds, wo, [opt], [opt.useGenModels], [opt.genModelsByTabs], [opt.fdModels] | 由資料表收集物件ds與資料表控制物件wo產生測試資料，並儲存至資料庫 |
+| WDataCollector.build | params, params.keyTable, params.settings, [params.tableNameCht], [params.tableNameEng], [params.parser], [params.funNew], [params.funTest], [params.ext], [opt], [opt.useCreateStorage], [opt.debug], [opt.funLog] | 由資料表定義物件產生資料表收集物件之單一資料表項目 |
+| WDataCollector.genIndex | fdSrc, fdIndex, [opt], [opt.fpBuild], [opt.fnIndex], [opt.useCreateStorage], [opt.debug], [opt.funLog] | 由各資料表定義*.mjs檔產生資料表收集物件ds |
+| WDataCollector.genTestdata | ds, wo, [opt], [opt.useGenModels], [opt.genModelsByTabs], [opt.fdModels], [opt.debug], [opt.funLog] | 由資料表收集物件ds與資料表控制物件wo產生測試資料，並儲存至資料庫 |
 | WDataCollector.getItemsFail | rs, data | 由ORM逐筆函數(save、del)之回傳結果取出失敗者(沒有確認成功者) |
 
 <!-- wpt:api:end -->
@@ -103,6 +103,13 @@ console.log(saved)
 // => [ { id: 'u1', name: 'Alice' } ]
 ```
 
+### 產出檔與選項
+- 資料表定義檔之檔名(去副檔名)即 `ds` 之鍵,須與檔內之 `keyTable` 相同;兩者不同時 `genTestdata` 即 reject 並列出表名。
+- `genIndex` 之 `opt.fpBuild` 為由產出檔起算之匯入路徑:給相對路徑者以產出檔所在之資料夾為基準,不是工作路徑。例如產出檔為 `./test/schema/index.mjs` 而 `build` 在 `./src/build.mjs` 時,給 `../../src/build.mjs`。使用已安裝之本套件者不需給。
+- `genIndex` 之產出檔為 ES 模組,`opt.fnIndex` 須使 Node 視為 ES 模組:副檔名為 `.mjs`,或位於 `package.json` 之 `"type"` 為 `"module"` 之專案內而副檔名為 `.js`。
+- `genTestdata` 之 `opt.genModelsByTabs` 以 `(fdModels, tabs)` 呼叫:`fdModels` 為 `opt.fdModels`,`tabs` 為 `{ 表名: settings }`(各表之欄位設定)。
+- `opt.debug` 為 `true` 時,為非預期之輸入而改用預設之選項以 `opt.funLog`(預設 `console.warn`)告知,同一鍵於同一行程只告知一次。
+
 ### 寫入結果與重試
 - 寫入是否成功以 ORM 之逐筆回傳判定:`save` 須回傳與輸入等長之陣列,每筆附 `ok: 1`;缺漏或形狀不對者無法確認已寫入,`funTestAndSave` 與 `genTestdata` 即 reject 並列出未確認之筆。
 - `genTestdata` 於產生模型檔與寫入任一表之前先檢查 `wo`:`ds` 內有 `funTest` 之每一張表都須在 `wo` 內且有 `save` 函數(產出檔之 `useCreateStorage` 為 `true` 者另須有 `createStorage` 函數),任一表不符即 reject 而整批不寫入;沒有 `funTest` 之表不須在 `wo` 內。`ds` 內之 `funTestAndSave` 為自製者(不是由 `build` 產生)不先檢查,於輪到該表時由其自行判定。
@@ -112,6 +119,14 @@ console.log(saved)
 - 不處理同時執行:兩個 `genTestdata` 同時對同一資料庫執行時不互斥,由使用端避免。
 
 ## Breaking changes
+以下自晚於 1.0.118 之版本起:
+
+| 項目 | Before | Now | What to do |
+| --- | --- | --- | --- |
+| `genTestdata`:`ds` 之鍵與該表之 `keyTable` 不同 | 不報錯;產生模型檔時以 `ds` 之鍵為表名,寫入時以 `keyTable` 為表名,兩者指到不同之資料表 | reject `invalid ds: must use the keyTable of each table as its key, but not for table[...]` 並列出表名,先於呼叫任何函數與任何寫入 | 資料表定義檔之檔名改為與檔內之 `keyTable` 相同,再重新產生 `index.mjs` |
+| `genIndex`:分隔字元為 `/` 之平台(如 Linux、macOS)上,由 `fdIndex` 至資料表定義檔之路徑內有資料夾名稱含反斜線 | 反斜線寫為 `%5C`,產出檔無法載入(Node 不收含 `%5C` 之匯入路徑),仍輸出 `genIndex done` | 拋 `invalid fdSrc: must not require an import path with a folder name containing a backslash` 且不寫檔 | 改資料夾之名稱 |
+| `genIndex`:名稱為 `*.mjs`、`*.js` 之非一般檔(具名管道、socket 等)與所指之檔不存在之連結 | 列入,產出檔於載入時停住或失敗 | 不列入;指向一般檔之連結照常列入 | 要列入者改放一般檔 |
+
 以下自晚於 1.0.117 之版本起:
 
 | 項目 | Before | Now | What to do |
@@ -133,7 +148,7 @@ console.log(saved)
 | `genIndex`:`fdSrc` 本身為目錄連結 | 拋 `invalid fd: must be an existing folder` | 照常列舉所指之資料夾,產出檔與給實際位置者相同 | 以拋錯擋下目錄連結者改為自行檢查 |
 | `genIndex`:資料表名稱為 `__proto__` | 產出之 `ds` 沒有該鍵,`genTestdata` 不寫入該表而仍完成 | 成為 `ds` 之鍵並照常寫入;只有含此名稱之產出檔改以 `Object.defineProperty` 寫入各鍵(晚於 1.0.117 之版本起改用另一種寫法,見上表),其他產出檔逐字元相同 | 重新產生 `index.mjs` |
 | `build`、`genTestdata`:欄名或資料表鍵名為 `__proto__` | `build` 之 `kpHead`、`kpType` 缺該欄;傳入 `opt.genModelsByTabs` 之各表設定缺該表 | 皆含該鍵 | 無 |
-| `genIndex`:分隔字元為 `/` 之平台(如 Linux、macOS)上,路徑內之名稱含反斜線 | 反斜線寫為 `/`,匯入路徑指到別處 | 寫為 `%5C` | 重新產生 `index.mjs`;路徑不含反斜線者逐字元相同 |
+| `genIndex`:分隔字元為 `/` 之平台(如 Linux、macOS)上,路徑內之名稱含反斜線 | 反斜線寫為 `/`,匯入路徑指到別處 | 寫為 `%5C`;Node 不收此種匯入路徑,產出檔仍無法載入(晚於 1.0.118 之版本起改為拋錯,見上表) | 改資料夾之名稱;路徑不含反斜線者逐字元相同 |
 
 以下自晚於 1.0.114 之版本起(須 `wsemi` 1.9.128 或更新版):
 
@@ -169,8 +184,8 @@ console.log(saved)
 - `genIndex`:僅列舉 `fdSrc` 第 1 層、副檔名為 `.mjs` 或 `.js`(大小寫須相符)之一般檔;子資料夾與其他檔(`README.md`、`*.json` 等)不再列入產出之 `index.mjs`(舊版會把它們寫成 `import` 而使 `index.mjs` 無法載入,仍輸出 `genIndex done`)。`fdSrc` 與 `fdIndex` 為同一資料夾時,前次之產出檔不再被匯入自身。
 - `genIndex`:檔名去副檔名後即為資料表名稱(`ds` 之鍵與 `import` 繫結名),須為合法識別字、不為保留字(含 `build`、`cs`、`ds`)且不重複;否則拋錯且不寫檔,不自動改名。錯誤之 `code` 為 `INVALID_TABLE_NAME`,`names` 為不合法之檔名陣列。例:`user-info.mjs`、`a.b.mjs`、`1x.mjs`、`class.mjs`、`a.mjs` 與 `a.js` 並存、`a.js.mjs`(舊版取代所有 `.js` 字樣而得 `a`,現得 `a.js` 而拋錯)。
 - `genIndex`:`fdSrc`、`fdIndex` 須為非空且非純空白之字串,否則拋 `invalid fdSrc: ...` 或 `invalid fdIndex: ...`(舊版 `fdIndex` 為空字串時會寫到工作路徑下);`fdIndex` 須為已存在之資料夾。產出檔改為原子寫入,寫入失敗拋 `failed to write index file`(原因置於 `cause`;晚於 1.0.113 之版本起不附 `cause`,改看 `code`,見上表),成功後才輸出 `genIndex done`。含引號、反斜線、換行等特殊字元之 `opt.fpBuild` 與檔名,於產出檔內改為正確跳脫之字串。一般輸入之產出檔內容與舊版逐字元相同。
-- `genIndex`:`opt.fnIndex` 給了而無效(非字串、空字串、純空白字串、含 NUL 字元)時拋 `invalid opt.fnIndex: ...`,不再退回 `index.mjs`(可能覆寫另一個檔);`opt` 給了而非一般物件亦拋錯。未給仍預設為 `index.mjs`。
-- `genTestdata`:`opt.fdModels` 給了而無效(非字串、空字串、純空白字串、含 NUL 字元)時 reject `invalid opt.fdModels: ...`,不再靜默寫入 `./models`,且與 `opt.useGenModels` 之值無關;未給仍預設為工作路徑下之 `models`。`opt` 給了而非一般物件(陣列、函數等)亦 reject。
+- `genIndex`:`opt.fnIndex` 給了而無效(非字串、空字串、純空白字串、含 NUL 字元)時拋 `invalid opt.fnIndex: ...`,不再退回 `index.mjs`(可能覆寫另一個檔);`opt` 給了而非一般物件亦拋錯。`undefined`、`null` 視為未給而用預設 `index.mjs`。
+- `genTestdata`:`opt.fdModels` 給了而無效(非字串、空字串、純空白字串、含 NUL 字元)時 reject `invalid opt.fdModels: ...`,不再靜默寫入 `./models`,且與 `opt.useGenModels` 之值無關;`undefined`、`null` 視為未給而用預設(工作路徑下之 `models`)。`opt` 給了而非一般物件(陣列、函數等)亦 reject。
 - `build`(`w-data-collector/src/build.mjs`):`params` 非一般物件(`undefined`、`null`、陣列、字串等)時拋 `invalid params: must be a readable object`,不再是原生 `TypeError`。
 
 ## Documentation

@@ -153,7 +153,7 @@
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="build.mjs.html">build.mjs</a>, <a href="build.mjs.html#line119">line 119</a>
+        <a href="build.mjs.html">build.mjs</a>, <a href="build.mjs.html#line121">line 121</a>
     </li></ul></dd>
     
 
@@ -670,6 +670,86 @@ console.log(r.keys, r.kpHead)
         </tr>
 
     
+
+        <tr>
+            
+                <td class="name"><code>debug</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>false</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入是否於useCreateStorage為非預期之輸入而改用預設時輸出警告布林值，須恰為true才生效，同一鍵於同一行程只警告一次，預設false</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>funLog</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">function</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>console.warn</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入opt.debug為true時之警告輸出函數，預設console.warn</p></td>
+        </tr>
+
+    
     </tbody>
 </table>
 
@@ -737,9 +817,9 @@ console.log(r.keys, r.kpHead)
     
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>由各資料表定義*.mjs檔產生資料表收集物件ds</p>
-<p>僅列舉fdSrc下第1層之一般檔，且副檔名須為.mjs或.js(大小寫須相符)，子資料夾與其他檔(README.md、*.json等)不列入，本次之產出檔(以路徑比對)亦不列入。
+<p>僅列舉fdSrc下第1層之一般檔(含指向一般檔之連結)，且副檔名須為.mjs或.js(大小寫須相符)，子資料夾、非一般檔(具名管道、socket、所指之檔不存在之連結等)與其他檔(README.md、*.json等)不列入，本次之產出檔(以路徑比對)亦不列入。
 檔名去副檔名後即為資料表名稱(ds之鍵與import繫結名)，須為合法識別字、不為保留字(含build、cs、ds)且不重複(例如a.mjs與a.js並存)，否則拋錯且不寫檔，不自動改名；錯誤物件之code為'INVALID_TABLE_NAME'，names為不合法之檔名陣列(供定位，訊息不含檔名)。
-各資料表定義檔之匯入路徑為由fdIndex起之相對路徑，兩者皆以解析目錄連結後之位置計算(同Node載入ES模組之作法；fdSrc或fdIndex本身為目錄連結者亦同)，其內之%、#、?分別寫為%25、%23、%3F，分隔字元為/之平台上名稱內之反斜線寫為%5C(ES模組之匯入路徑依網址規則解析)，其他字元照舊；兩者之根不同(不同磁碟或網路分享)而無相對路徑時，拋錯invalid fdSrc: must be on the same drive or share as fdIndex且不寫檔。
+各資料表定義檔之匯入路徑為由fdIndex起之相對路徑，兩者皆以解析目錄連結後之位置計算(同Node載入ES模組之作法；fdSrc或fdIndex本身為目錄連結者亦同)，其內之%、#、?分別寫為%25、%23、%3F(ES模組之匯入路徑依網址規則解析)，其他字元照舊；兩者之根不同(不同磁碟或網路分享)而無相對路徑時，拋錯invalid fdSrc: must be on the same drive or share as fdIndex且不寫檔；分隔字元為/之平台(如Linux、macOS)上，該路徑內之資料夾名稱含反斜線時，ES模組無法匯入，拋錯invalid fdSrc: must not require an import path with a folder name containing a backslash且不寫檔。
 產出檔以原子寫入(先寫同資料夾之暫存檔再改名取代)，寫入失敗即拋錯failed to write index file，原因為系統錯誤時其代碼(如EPERM)置於錯誤物件之code(產出檔之位置已有同名資料夾者為EISDIR)，成功後才輸出genIndex done。
 fdSrc與fdIndex須為非空且非純空白之字串，無效即拋錯(如invalid fdSrc: must be a non-empty string)；fdIndex不是既有資料夾時拋錯invalid fdIndex: must be an existing folder，不自動建立；皆先於讀取資料表定義檔與任何寫入。opt給了而非一般物件(陣列、函數、類別實例等)亦拋錯(invalid opt: must be a readable object)。</p></li></ul></dd>
     
@@ -747,7 +827,7 @@ fdSrc與fdIndex須為非空且非純空白之字串，無效即拋錯(如invalid
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="genIndex.mjs.html">genIndex.mjs</a>, <a href="genIndex.mjs.html#line141">line 141</a>
+        <a href="genIndex.mjs.html">genIndex.mjs</a>, <a href="genIndex.mjs.html#line150">line 150</a>
     </li></ul></dd>
     
 
@@ -999,7 +1079,7 @@ genIndex('./src/schema/tables', './src/schema', {})
                 </td>
             
 
-            <td class="description last"><p>輸入程式碼所需import之再處理資料表定義*.mjs檔的build函數，為匯入路徑本身，不另編碼其內之%、#、?，預設為'w-data-collector/src/build.mjs'</p></td>
+            <td class="description last"><p>輸入程式碼所需import之再處理資料表定義*.mjs檔的build函數，為由產出檔起算之匯入路徑(相對路徑以產出檔所在之資料夾為基準，不是工作路徑)或套件路徑，原樣寫入而不另編碼其內之%、#、?，預設為'w-data-collector/src/build.mjs'</p></td>
         </tr>
 
     
@@ -1039,7 +1119,7 @@ genIndex('./src/schema/tables', './src/schema', {})
                 </td>
             
 
-            <td class="description last"><p>輸入產生ds所需程式碼index.mjs檔案的名稱，預設為'index.mjs'，實際檔案儲存位置為fdIndex下fnIndex；給了須為單一檔名(不含路徑分隔字元，不為.或..，不含Windows檔名不允許之字元，尾端不為點或空白，非Windows保留名；各平台皆同)，無效即拋錯，不退回預設</p></td>
+            <td class="description last"><p>輸入產生ds所需程式碼index.mjs檔案的名稱，預設為'index.mjs'，實際檔案儲存位置為fdIndex下fnIndex；產出檔為ES模組，名稱須使Node視為ES模組，即副檔名為.mjs，或位於package.json之type為module之專案內而副檔名為.js；undefined與null視為未給而用預設，其他給了須為單一檔名(不含路徑分隔字元，不為.或..，不含Windows檔名不允許之字元，尾端不為點或空白，非Windows保留名；各平台皆同)，無效即拋錯，不退回預設</p></td>
         </tr>
 
     
@@ -1080,6 +1160,86 @@ genIndex('./src/schema/tables', './src/schema', {})
             
 
             <td class="description last"><p>輸入產生之程式碼是否於寫入前呼叫createStorage，儲存至關聯資料庫例如mssql時需要，預設為false</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>debug</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>false</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入是否於fpBuild、useCreateStorage為非預期之輸入而改用預設時輸出警告布林值，須恰為true才生效，同一鍵於同一行程只警告一次，預設false</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>funLog</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">function</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>console.warn</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入opt.debug為true時之警告輸出函數，預設console.warn</p></td>
         </tr>
 
     
@@ -1127,8 +1287,9 @@ genIndex('./src/schema/tables', './src/schema', {})
     
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>由資料表收集物件ds與資料表控制物件wo產生測試資料，並儲存至資料庫</p>
-<p>opt.fdModels為寫入目標，給了而無效(非字串、空字串、純空白字串、含NUL字元)即reject(如invalid opt.fdModels: must be a non-empty string)，不退回預設，先於任何寫入；未給才用預設。opt給了而非一般物件(陣列、函數、類別實例等)亦reject(invalid opt: must be a readable object)。</p>
+<p>opt.fdModels為寫入目標，給了而無效(非字串、空字串、純空白字串、含NUL字元)即reject(如invalid opt.fdModels: must be a non-empty string)，不退回預設，先於任何寫入；未給(含undefined、null)才用預設。opt給了而非一般物件(陣列、函數、類別實例等)亦reject(invalid opt: must be a readable object)。</p>
 <p>ds須為物件，否則reject invalid ds: must be an object，先於產生models與任何寫入；空物件代表沒有資料表，照常完成。
+ds之各鍵(由genIndex產生者即資料表定義檔之檔名)須與該表之keyTable相同，不同即reject並列出表名(如invalid ds: must use the keyTable of each table as its key, but not for table[users])，先於呼叫任何函數與任何寫入：產生models時以ds之鍵為表名，寫入時以keyTable為表名，兩者不同時會指到不同之資料表。沒有keyTable之自製項目不檢查。
 wo於產生models與寫入任一表之前檢查：ds內由build產生(即genIndex產出檔之各項目)且有funTest之各資料表，皆須在wo內且有save函數(build之opt.useCreateStorage為true時另須有createStorage函數)，任一表不符即reject(訊息同build之funTestAndSave，如keyTable[users] is not in wo)而整批不寫入；沒有funTest之資料表不須在wo內。自製之funTestAndSave無從得知其所需之介面，不先檢查。
 依ds之鍵序逐表處理，任一表失敗即停止並reject，先前之資料表已寫入而不回滾，其後之資料表不寫入。各表之funTest每次產生相同主鍵者可直接重試(依主鍵覆寫)，每次產生新主鍵者重試會多出資料列，須先清空已寫入之資料表。
 不處理同時執行：兩個genTestdata同時對同一資料庫執行時不互斥，由使用端避免。</p></li></ul></dd>
@@ -1137,7 +1298,7 @@ wo於產生models與寫入任一表之前檢查：ds內由build產生(即genInde
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="genTestdata.mjs.html">genTestdata.mjs</a>, <a href="genTestdata.mjs.html#line72">line 72</a>
+        <a href="genTestdata.mjs.html">genTestdata.mjs</a>, <a href="genTestdata.mjs.html#line87">line 87</a>
     </li></ul></dd>
     
 
@@ -1431,7 +1592,7 @@ genTestdata(ds, woItems, {})
                 </td>
             
 
-            <td class="description last"><p>輸入可由ds與wo產生models的函數，可為同步或非同步函數，等待其完成後才寫入資料，失敗(拋錯或reject)即外拋而不寫入任何資料表。若資料庫與ORM為關聯資料庫時則需給予，可由程式碼import genModelsByTabs from 'w-orm-reladb/src/genModelsByTabs.mjs'取得genModelsByTabs，並再設定給opt.genModelsByTabs</p></td>
+            <td class="description last"><p>輸入產生models的函數，以(fdModels, tabs)呼叫：fdModels為opt.fdModels，tabs為{ 表名: settings }物件(表名為ds之鍵，settings為該表之欄位設定)；可為同步或非同步函數，等待其完成後才寫入資料，失敗(拋錯或reject)即外拋而不寫入任何資料表。若資料庫與ORM為關聯資料庫時則需給予，可由程式碼import genModelsByTabs from 'w-orm-reladb/src/genModelsByTabs.mjs'取得genModelsByTabs，並再設定給opt.genModelsByTabs</p></td>
         </tr>
 
     
@@ -1471,7 +1632,87 @@ genTestdata(ds, woItems, {})
                 </td>
             
 
-            <td class="description last"><p>輸入產生models放置的資料夾位置，原樣傳入opt.genModelsByTabs，預設為工作路徑下的models之絕對路徑；給了須為非空且非純空白之字串，無效即reject</p></td>
+            <td class="description last"><p>輸入產生models放置的資料夾位置，原樣傳入opt.genModelsByTabs，預設為工作路徑下的models之絕對路徑；undefined與null視為未給而用預設，其他給了須為非空且非純空白之字串，無效即reject</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>debug</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>false</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入是否於useGenModels、genModelsByTabs為非預期之輸入而改用預設時輸出警告布林值，須恰為true才生效，同一鍵於同一行程只警告一次，預設false</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>funLog</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">function</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>console.warn</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入opt.debug為true時之警告輸出函數，預設console.warn</p></td>
         </tr>
 
     
@@ -1756,7 +1997,7 @@ console.log(getItemsFail(undefined, { id: 'id-a' })) //回傳不是陣列
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 29 2026 13:57:08 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 31 2026 19:47:34 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

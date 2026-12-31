@@ -1,7 +1,8 @@
 import genIndex from './src/genIndex.mjs'
 
 
-genIndex('./test/schema/tables', './test/schema', { fpBuild: './src/build.mjs' })
+//fpBuild為由產出檔(./test/schema/index.mjs)起算之匯入路徑
+genIndex('./test/schema/tables', './test/schema', { fpBuild: '../../src/build.mjs' })
 
 
 //node gi.mjs

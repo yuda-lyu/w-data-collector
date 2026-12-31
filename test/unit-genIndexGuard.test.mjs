@@ -269,6 +269,65 @@ describe(`genIndexGuard`, function() {
             assert.strict.deepStrictEqual(Object.keys(ds), ['users'])
         })
 
+        it(`I26 具名管道等非一般檔與懸空之連結不列入, 指向一般檔之連結照常列入`, function() {
+            //R-02: 只列一般檔(跟隨連結); 非一般檔於匯入時停住或失敗. Windows不能於資料夾內建立具名管道, 建立檔案連結亦須權限, 故以替身改其狀態
+            let fd = mk('i26')
+            put(`${fd}/tables`, 'users.mjs')
+            let kinds = {
+                'pipe.mjs': { link: false, target: 'other' },
+                'toPipe.mjs': { link: true, target: 'other' },
+                'toNone.mjs': { link: true, target: null },
+                'toFile.mjs': { link: true, target: 'file' },
+            }
+            if (isWin) {
+                Object.keys(kinds).forEach((k) => put(`${fd}/tables`, k))
+                let genStat = (kind) => {
+                    let r = {}
+                    for (let k of ['isFile', 'isDirectory', 'isSymbolicLink', 'isFIFO', 'isSocket', 'isBlockDevice', 'isCharacterDevice']) {
+                        r[k] = () => k === kind
+                    }
+                    return r
+                }
+                let { statSync, lstatSync } = fs
+                let n = 0
+                fs.statSync = (p, ...a) => {
+                    let v = kinds[path.basename(String(p))]
+                    if (v === undefined || v.target === 'file') {
+                        return statSync(p, ...a)
+                    }
+                    n++
+                    if (v.target === null) {
+                        throw Object.assign(new Error('ENOENT: simulated'), { code: 'ENOENT' })
+                    }
+                    return genStat('isFIFO')
+                }
+                fs.lstatSync = (p, ...a) => {
+                    let v = kinds[path.basename(String(p))]
+                    return v === undefined ? lstatSync(p, ...a) : genStat(v.link ? 'isSymbolicLink' : 'isFIFO')
+                }
+                try {
+                    run(`${fd}/tables`, fd)
+                }
+                finally {
+                    fs.statSync = statSync
+                    fs.lstatSync = lstatSync
+                }
+                assert.ok(n >= 3, 'simulated kinds must be read')
+            }
+            else {
+                let r = spawnSync('mkfifo', [`${fd}/tables/pipe.mjs`])
+                assert.strict.equal(r.status, 0, 'mkfifo must work')
+                put(fd, 'real.mjs')
+                fs.symlinkSync('./pipe.mjs', `${fd}/tables/toPipe.mjs`)
+                fs.symlinkSync('./none.mjs', `${fd}/tables/toNone.mjs`)
+                fs.symlinkSync('../real.mjs', `${fd}/tables/toFile.mjs`)
+                run(`${fd}/tables`, fd)
+            }
+            let t = fs.readFileSync(`${fd}/index.mjs`, 'utf8')
+            let names = [...t.matchAll(/^import (.*) from '\.\/tables\//gm)].map((m) => m[1])
+            assert.strict.deepStrictEqual(names.sort(), ['toFile', 'users'])
+        })
+
         it(`I11 fdSrc與fdIndex同夾時前次之產出檔不列入, 重跑之產出與前次相同且可載入`, async function() {
             //P2: 前次之index.mjs在fdSrc內, 不得匯入自己
             let fd = mk('i11')
@@ -836,10 +895,13 @@ describe(`genIndexGuard`, function() {
             assert.ok(fs.readFileSync(`${fd}/idx/index.mjs`, 'utf8').startsWith('import users from \'./../linkTab/users.mjs\'\n'))
         })
 
-        it(`I46 分隔字元為/之平台, 資料夾名稱含反斜線時, 匯入路徑之反斜線已編碼, 依網址規則解析回原檔`, async function() {
-            //R-03: 依網址規則反斜線視同/, 原樣寫入或改為/皆指到別的檔
+        it(`I46 分隔字元為/之平台, 匯入路徑內之資料夾名稱含反斜線時拋錯, 不寫檔, 不動既有之產出檔`, function() {
+            //R-03: ES模組之匯入路徑無法表示名稱內之反斜線(原樣寫入者視同/而指到別的檔, 編碼為%5C者Node拒收), 產出檔必無法載入
             let fd = mk('i46')
             let name = 'we\\ird'
+            let msg = 'invalid fdSrc: must not require an import path with a folder name containing a backslash'
+            put(fd, 'index.mjs', 'old')
+            let e = null
             if (isWin) {
                 //Windows之名稱不能含反斜線, 故於執行genIndex之期間令path之分隔字元為/, 並把所得相對路徑內之夾名換成含反斜線者
                 put(`${fd}/we_ird/tables`, 'users.mjs')
@@ -854,7 +916,7 @@ describe(`genIndexGuard`, function() {
                     return r.replace('we_ird', name)
                 }
                 try {
-                    run(`${fd}/we_ird/tables`, fd)
+                    e = rejected(() => run(`${fd}/we_ird/tables`, fd))
                 }
                 finally {
                     path.sep = sep
@@ -865,14 +927,64 @@ describe(`genIndexGuard`, function() {
             else {
                 put(`${fd}/${name}/tables`, 'users.mjs', ctab('right'))
                 put(`${fd}/we/ird/tables`, 'users.mjs', ctab('wrong'))
-                run(`${fd}/${name}/tables`, fd, { fpBuild: rel(fd, fpBuildReal) })
-                let ds = await load(`${fd}/index.mjs`)
-                assert.strict.equal(ds.users.keyTable, 'right')
+                e = rejected(() => run(`${fd}/${name}/tables`, fd))
             }
-            let m = fs.readFileSync(`${fd}/index.mjs`, 'utf8').match(/^import users from '(.*)'$/m)
-            assert.ok(m !== null, 'users must be imported')
-            assert.strict.equal(m[1], './we%5Cird/tables/users.mjs')
-            assert.strict.equal(fileURLToPath(new URL(m[1], 'file:///x/index.mjs'), { windows: false }), `/x/${name}/tables/users.mjs`)
+            assert.ok(e !== null, 'must throw')
+            assert.strict.equal(e.message, msg)
+            assert.strict.equal(fs.readFileSync(`${fd}/index.mjs`, 'utf8'), 'old')
+        })
+
+        it(`I29 分隔字元為/之平台, 檔名含反斜線者為不合法之表名, 照舊以INVALID_TABLE_NAME拋錯, 不寫檔`, function() {
+            //R-02第3點、R-03第2點: 只有資料夾名稱含反斜線者才以匯入路徑之訊息拋錯
+            let fd = mk('i29')
+            let e = null
+            if (isWin) {
+                //Windows之檔名不能含反斜線, 故於執行genIndex之期間令path視反斜線為名稱之一部分, 並令fs把含反斜線之檔名對應至另一既有檔
+                put(`${fd}/tables`, 'a_b.mjs')
+                let name = 'a\\b.mjs'
+                let has = (p) => typeof p === 'string' && /[\\/]a[\\/]b\.mjs$/.test(p)
+                let to = (p) => (has(p) ? `${p.slice(0, -name.length)}a_b.mjs` : p)
+                let { sep, relative, basename, dirname } = path
+                let { readdirSync, statSync, lstatSync, realpathSync } = fs
+                let n = 0
+                fs.readdirSync = (p, ...a) => readdirSync(p, ...a).map((v) => (v === 'a_b.mjs' ? name : v))
+                fs.statSync = (p, ...a) => statSync(to(p), ...a)
+                fs.lstatSync = (p, ...a) => lstatSync(to(p), ...a)
+                fs.realpathSync = Object.assign((p, ...a) => realpathSync(to(p), ...a), { native: (p, ...a) => realpathSync.native(to(p), ...a) })
+                path.sep = '/'
+                path.basename = (p, ...a) => {
+                    if (has(p)) {
+                        n++
+                        return name
+                    }
+                    return basename(p, ...a)
+                }
+                path.dirname = (p) => (has(p) ? p.slice(0, -name.length - 1) : dirname(p))
+                path.relative = (...a) => relative(...a).replace(/\\/g, '/').replace('a/b.mjs', name)
+                try {
+                    e = rejected(() => run(`${fd}/tables`, fd))
+                }
+                finally {
+                    Object.assign(path, { sep, relative, basename, dirname })
+                    Object.assign(fs, { readdirSync, statSync, lstatSync, realpathSync })
+                }
+                assert.ok(n >= 1, 'simulated name must be listed')
+            }
+            else {
+                put(`${fd}/tables`, 'a\\b.mjs')
+                e = rejected(() => run(`${fd}/tables`, fd))
+            }
+            assert.ok(e !== null, 'must throw')
+            assert.strict.equal(e.code, 'INVALID_TABLE_NAME')
+            assert.strict.deepStrictEqual(e.names, ['a\\b.mjs'])
+            assert.ok(!fs.existsSync(`${fd}/index.mjs`))
+        })
+
+        it(`I49 匯入路徑含%5C之檔Node拒收`, async function() {
+            //R-03: I46拋錯之依據; 該限制解除時本案轉紅, 可改回編碼
+            let fd = mk('i49')
+            put(fd, 'm.mjs', 'import \'./a%5Cb.mjs\'\n')
+            await assert.rejects(load(`${fd}/m.mjs`), { code: 'ERR_INVALID_MODULE_SPECIFIER' })
         })
 
         it(`I37 fpBuild為匯入路徑本身, 其內之%、#、?不另編碼`, function() {

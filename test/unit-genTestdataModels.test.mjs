@@ -12,6 +12,7 @@ import genTestdata from '../src/genTestdata.mjs'
 //  N2. ds須為物件, 否則reject固定訊息, 先於genModelsByTabs; 空物件代表沒有資料表而照常完成
 //  N3. 依ds之鍵序逐表處理, 表名含點者照常處理, 沒有funTestAndSave者略過
 //  N4. wo於產生models與任何寫入之前檢查: 由build產生而有funTest之資料表逐表檢查, 任一表不符即reject原訊息, 整批不寫入
+//  N5. ds之各鍵須與該表之keyTable相同, 不同即reject並列出表名, 先於呼叫任何函數與寫入; 沒有keyTable之自製項目不檢查
 
 let okSave = { n: 1, nInserted: 1, nModified: 0, ok: 1 }
 
@@ -227,6 +228,33 @@ describe(`genTestdata models`, function() {
                 })
             }
         }
+
+        for (let useGenModels of [true, false]) {
+            it(`T63 ds之鍵與keyTable不同時(useGenModels為${useGenModels})reject並列出全部不同之表名, 不呼叫任何函數, 不寫入, 不印done`, async function() {
+                //N5: 產生models以ds之鍵為表名, 寫入以keyTable為表名, 不同時兩者指到不同之資料表; 沒有funTest之表亦會產生models, 故同樣檢查
+                let { ds, wo, evs } = genCase(['tabA', 'tabB', 'tabC'])
+                let fun = () => evs.push('funTest')
+                let r = await exec(evs, {
+                    'tabA': ds.tabA,
+                    'b.x': build({ keyTable: 'tabB', settings, funTest: fun }),
+                    'TabC': build({ keyTable: 'tabC', settings }),
+                }, wo, { useGenModels, genModelsByTabs: () => evs.push('models'), fdModels: './m' })
+                assert.notEqual(r, null, 'must reject')
+                assert.equal(r.err.message, 'invalid ds: must use the keyTable of each table as its key, but not for table[b.x, TabC]')
+                assert.deepEqual(evs, [])
+            })
+        }
+
+        it(`T64 ds之鍵與keyTable不同而wo亦無效時, 訊息為ds者; opt.fdModels亦無效時為fdModels者`, async function() {
+            //N5: wo之檢查以keyTable取表, 其訊息指不出原因; 寫入目標之鍵先判(R-06之次序)
+            let evs = []
+            let ds = { a: build({ keyTable: 'b', settings, funTest: noop }) }
+            let r = await exec(evs, ds, {})
+            assert.equal(r?.err.message, 'invalid ds: must use the keyTable of each table as its key, but not for table[a]')
+            r = await exec(evs, ds, {}, { fdModels: '' })
+            assert.equal(r?.err.message, 'invalid opt.fdModels: must be a non-empty string')
+            assert.deepEqual(evs, [])
+        })
 
         it(`T58 沒有funTest之資料表不須在wo內; 沒有任何待寫入之資料表時不檢查wo`, async function() {
             //N4: 只檢查會用到wo之資料表

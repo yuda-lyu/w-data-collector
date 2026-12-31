@@ -106,6 +106,8 @@ function genErrSave(keyTable, fails) {
  * @param {Object} [params.ext] 輸入資料表擴充物件，未給或不是非空物件(含空物件)時為null
  * @param {Object} [opt={}] 輸入設定物件，預設{}
  * @param {Boolean} [opt.useCreateStorage=false] 輸入funTestAndSave寫入前是否先呼叫wo[keyTable].createStorage，儲存至關聯資料庫例如mssql時需要，預設為false
+ * @param {Boolean} [opt.debug=false] 輸入是否於useCreateStorage為非預期之輸入而改用預設時輸出警告布林值，須恰為true才生效，同一鍵於同一行程只警告一次，預設false
+ * @param {Function} [opt.funLog=console.warn] 輸入opt.debug為true時之警告輸出函數，預設console.warn
  * @returns {Object} 回傳資料表收集物件之單一資料表項目，含params原有之鍵與keyTable、tableNameCht、tableNameEng、settings、keys、kpType、kpHead、parser、funNew、funTest、funTestAndSave、ext
  * @example
  *
